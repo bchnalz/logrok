@@ -5,19 +5,22 @@
   -Mode startup   : saat PC menyala  -> lapor nyala + inventaris lengkap
   -Mode heartbeat : tiap 5 menit     -> lapor "masih nyala" + kondisi (CPU/RAM/disk C:), inventaris tiap 24 jam
   -Mode shutdown  : saat shutdown    -> lapor mati
+  -Mode command   : jalankan satu perintah dari server: tampilkan pesan, atau restart dengan hitung mundur
   -Mode test      : tampilkan data yang akan dikirim lalu kirim (untuk cek instalasi)
+
+  Server hanya bisa meminta dua hal itu. Agent tidak menerima perintah atau skrip bebas.
 
   Yang dikirim: identitas PC (MAC, nama, IP), status nyala/mati, kondisi & inventaris hardware/software.
   Yang TIDAK dikirim: isi file, screenshot, riwayat browsing, ketikan, password.
   Kompatibel: Windows 10/11 (PowerShell 5.1).
 #>
 param(
-    [ValidateSet('startup', 'heartbeat', 'shutdown', 'test')]
+    [ValidateSet('startup', 'heartbeat', 'shutdown', 'command', 'test')]
     [string]$Mode = 'heartbeat'
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
-$AgentVersion = '1.0'
+$AgentVersion = '1.1'
 $Dir = $PSScriptRoot
 if (-not $Dir) { $Dir = 'C:\ProgramData\LOG-ROK' }
 
@@ -264,6 +267,153 @@ function Send-Report($body, [int]$timeout = 20) {
         -Headers @{ 'X-Token' = [string]$cfg.token } -TimeoutSec $timeout -ErrorAction Stop
 }
 
+# ------------------------------------------------------------------ perintah dari server
+$CmdFile = Join-Path $Dir 'command.json'
+$CmdTask = 'LOG-ROK Perintah'
+
+function Send-State($cmd, [string]$state, [string]$detail = '', [bool]$users = $false) {
+    $json = @{ mac = $cmd.mac; id = $cmd.id; state = $state; detail = $detail; users = $users } | ConvertTo-Json -Compress
+    $uri = ([string]$cfg.server).TrimEnd('/') + '/api/command'
+    return Invoke-RestMethod -Uri $uri -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($json)) -ContentType 'application/json; charset=utf-8' `
+        -Headers @{ 'X-Token' = [string]$cfg.token } -TimeoutSec 10 -ErrorAction Stop
+}
+
+# Tampilkan kotak pesan di layar semua pengguna yang sedang login (juga lewat Remote Desktop).
+# Hasil: users = jumlah pengguna aktif, shown = jumlah layar yang berhasil menampilkan pesan.
+function Show-Message([string]$text, [int]$seconds = 0) {
+    if (-not ('LogRok.Wts' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace LogRok {
+  public static class Wts {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Info { public int Id; public string Station; public int State; }
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "WTSEnumerateSessionsW")]
+    static extern bool Enumerate(IntPtr server, int reserved, int version, out IntPtr list, out int count);
+    [DllImport("wtsapi32.dll")]
+    static extern void WTSFreeMemory(IntPtr p);
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "WTSQuerySessionInformationW")]
+    static extern bool Query(IntPtr server, int id, int cls, out IntPtr buf, out int bytes);
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "WTSSendMessageW")]
+    static extern bool Send(IntPtr server, int id, string title, int titleBytes, string text, int textBytes, int style, int timeout, out int response, bool wait);
+    static bool HasUser(int id) {
+      IntPtr buf; int n;
+      if (!Query(IntPtr.Zero, id, 5, out buf, out n)) return false;
+      string u = Marshal.PtrToStringUni(buf);
+      WTSFreeMemory(buf);
+      return !String.IsNullOrEmpty(u);
+    }
+    // Hasil: { pengguna login aktif, pesan yang berhasil tampil }
+    public static int[] Show(string title, string text, int seconds) {
+      IntPtr list; int count; int users = 0, shown = 0;
+      if (!Enumerate(IntPtr.Zero, 0, 1, out list, out count)) throw new System.ComponentModel.Win32Exception();
+      try {
+        int size = Marshal.SizeOf(typeof(Info));
+        for (int i = 0; i < count; i++) {
+          Info s = (Info)Marshal.PtrToStructure(new IntPtr(list.ToInt64() + i * (long)size), typeof(Info));
+          if (s.State != 0 || !HasUser(s.Id)) continue;   // 0 = aktif
+          users++;
+          int resp;
+          // 0x51030 = ikon peringatan, selalu di depan, tampil paling atas
+          if (Send(IntPtr.Zero, s.Id, title, title.Length * 2, text, text.Length * 2, 0x51030, seconds, out resp, false)) shown++;
+        }
+      } finally { WTSFreeMemory(list); }
+      return new int[] { users, shown };
+    }
+  }
+}
+'@
+    }
+    $r = [LogRok.Wts]::Show('IT RSUD - LOG-ROK', $text, $seconds)
+    return @{ users = $r[0]; shown = $r[1] }
+}
+
+function Invoke-Restart {
+    # Jeda 15 detik memberi waktu agent melapor mati. Dengan jeda, Windows menutup aplikasi secara paksa.
+    & "$env:SystemRoot\System32\shutdown.exe" /r /t 15 /d p:4:1 /c 'LOG-ROK: restart oleh petugas IT.'
+    return $LASTEXITCODE -eq 0
+}
+
+# Simpan perintah dari balasan heartbeat, lalu jalankan di tugas terpisah karena heartbeat dibatasi 4 menit.
+function Save-Command($command, [string]$mac) {
+    try {
+        $c = [ordered]@{ id = [int]$command.id; kind = [string]$command.kind; minutes = [int]$command.minutes
+            message = [string]$command.message; mac = $mac; at = (Get-Date).ToUniversalTime().ToString('o') }
+        $c | ConvertTo-Json | Set-Content -Path $CmdFile -Encoding UTF8 -ErrorAction Stop
+        Start-ScheduledTask -TaskName $CmdTask -ErrorAction Stop
+    } catch {
+        Write-Log "Perintah tidak bisa dijalankan: $($_.Exception.Message)"
+        Remove-Item $CmdFile -Force -ErrorAction SilentlyContinue
+        try { Send-State @{ id = $command.id; mac = $mac } 'gagal' 'agent tidak bisa memulai perintah' | Out-Null } catch {}
+    }
+}
+
+function Invoke-ServerCommand {
+    if (-not (Test-Path $CmdFile)) { return }
+    $cmd = Get-Content $CmdFile -Raw | ConvertFrom-Json
+    Remove-Item $CmdFile -Force -ErrorAction SilentlyContinue   # satu perintah hanya dijalankan satu kali
+    if (Test-Path $CmdFile) { Write-Log 'command.json tidak bisa dihapus, perintah diabaikan.'; return }
+    $age = (Get-Date).ToUniversalTime() - ([datetime]$cmd.at).ToUniversalTime()
+    if ($age.TotalMinutes -gt 5 -or $age.TotalMinutes -lt -1) { Write-Log "Perintah $($cmd.id) sudah lama, diabaikan."; return }
+    if ($cmd.kind -notin 'pesan', 'restart') { Write-Log "Jenis perintah tidak dikenal: $($cmd.kind)"; return }
+    try {
+        if (-not (Send-State $cmd 'mulai').go) { Write-Log "Perintah $($cmd.id) dibatalkan."; return }
+
+        if ($cmd.kind -eq 'pesan') {
+            $text = [string]$cmd.message
+            if ($text.Length -gt 300) { $text = $text.Substring(0, 300) }
+            $m = Show-Message $text
+            if ($m.shown -gt 0) { Send-State $cmd 'tampil' '' $true | Out-Null; Write-Log "Pesan $($cmd.id) tampil." }
+            else { Send-State $cmd 'gagal' $(if ($m.users) { 'pesan gagal tampil' } else { 'tidak ada pengguna yang login' }) | Out-Null }
+            return
+        }
+
+        $min = [int]$cmd.minutes
+        if ($min -lt 5 -or $min -gt 15) { throw "hitung mundur tidak wajar: $min menit" }
+        $deadline = (Get-Date).AddMinutes($min)
+        $m = Show-Message ("Petugas IT akan me-restart komputer ini pukul {0:HH:mm} ({1} menit lagi).`n`nSimpan semua dokumen dan tutup aplikasi SEKARANG. Pekerjaan yang belum disimpan akan hilang.`n`nBelum siap? Segera hubungi petugas IT." -f $deadline, $min) ($min * 60)
+        # Ada pengguna tetapi peringatan tidak tampil: jangan restart.
+        if ($m.shown -lt $m.users) { Send-State $cmd 'gagal' 'peringatan tidak tampil, restart dibatalkan' | Out-Null; return }
+        if (-not (Send-State $cmd 'tampil' '' ($m.users -gt 0)).go) {
+            Show-Message 'Restart dibatalkan oleh petugas IT.' 120 | Out-Null; return
+        }
+        Write-Log "Perintah $($cmd.id): restart pukul $($deadline.ToString('HH:mm:ss'))"
+        # Pakai penghitung waktu, bukan jam, supaya perubahan jam Windows tidak mempercepat restart.
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $total = $min * 60
+        $reminded = $false
+        while ($sw.Elapsed.TotalSeconds -lt $total) {
+            Start-Sleep -Seconds ([int][math]::Max(1, [math]::Min(15, $total - $sw.Elapsed.TotalSeconds)))
+            $go = $true
+            try { $go = (Send-State $cmd 'cek').go } catch {}   # jaringan putus sesaat: izin terakhir tetap wajib
+            if (-not $go) {
+                Write-Log "Perintah $($cmd.id) dibatalkan."
+                Show-Message 'Restart dibatalkan oleh petugas IT. Anda bisa melanjutkan pekerjaan.' 120 | Out-Null
+                return
+            }
+            if (-not $reminded -and ($total - $sw.Elapsed.TotalSeconds) -le 75) {
+                $reminded = $true
+                Show-Message 'Komputer ini akan restart sekitar 1 menit lagi. Simpan pekerjaan Anda SEKARANG.' 60 | Out-Null
+            }
+        }
+        # Izin terakhir dari server. Tanpa jawaban "go", PC tidak di-restart.
+        if (-not (Send-State $cmd 'siap').go) {
+            Write-Log "Perintah $($cmd.id): server tidak mengizinkan restart."
+            Show-Message 'Restart dibatalkan oleh petugas IT.' 120 | Out-Null
+            return
+        }
+        Write-Log "Perintah $($cmd.id): restart sekarang."
+        if (-not (Invoke-Restart)) { throw 'shutdown.exe gagal dijalankan' }
+    } catch {
+        Write-Log "Perintah $($cmd.id) gagal: $($_.Exception.Message)"
+        try { Send-State $cmd 'gagal' $_.Exception.Message | Out-Null } catch {}
+        if ($deadline) { try { Show-Message 'Restart dibatalkan karena gangguan koneksi ke server IT.' 120 | Out-Null } catch {} }
+    }
+}
+
+if ($Mode -eq 'command') { Invoke-ServerCommand; exit 0 }
+
 # ------------------------------------------------------------------ main
 # Jitter: sebar waktu kirim supaya 1000 PC tidak melapor di detik yang sama.
 switch ($Mode) {
@@ -309,6 +459,7 @@ for ($i = 1; $i -le $tries; $i++) {
         $res = Send-Report $body $(if ($Mode -eq 'shutdown') { 5 } else { 20 })
         if ($body.Contains('inventory')) { Set-Content -Path (Join-Path $Dir 'inventory.stamp') -Value (Get-Date -Format o) }
         elseif ($res.need_inventory) { Remove-Item (Join-Path $Dir 'inventory.stamp') -ErrorAction SilentlyContinue }
+        if ($Mode -eq 'heartbeat' -and $res.command) { Save-Command $res.command $id.mac }
         if ($Mode -in 'startup', 'test') { Write-Log "OK terkirim ke $($cfg.server) sebagai $($id.mac) ($($net.Ip))" }
         exit 0
     } catch {

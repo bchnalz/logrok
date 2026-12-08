@@ -25,11 +25,18 @@ monitor, dan perubahan IP/MAC.
 
 | Folder / file | Fungsi |
 |---|---|
-| `logrok/app.py` | Seluruh logika server + dashboard (Python murni, tanpa library tambahan) |
+| `logrok/app.py` | Seluruh logika server + halaman web (Python murni, tanpa library tambahan) |
+| `logrok/dashboard.html` | Halaman Dashboard: peta lobi dan kemah. Orang dan gerakannya dibuat oleh kode di file ini dan `orang.js` |
+| `logrok/orang.js` | Gambar orang dan wajah tiap PC, dipakai Dashboard dan halaman lain |
+| `logrok/peta.js` | Peta Dashboard, seluruhnya digambar kode: benda (daftar `BENDA`), cahaya siang dan malam, kunang-kunang, kupu-kupu, burung. Area jalan dan tempat duduk ada di `dashboard.html`, jadi sesuaikan juga kalau memindah benda yang menghalangi jalan |
+| `logrok/peta.jpg` | Gambar diam dari peta itu, untuk latar halaman selain Dashboard |
+| `logrok/sofia-sans.woff2` | Font Dashboard (Sofia Sans Semi Condensed, lisensi SIL OFL), disimpan lokal supaya tidak perlu internet |
 | `run_local.py` | Menjalankan server |
 | `backup.py` | Backup database harian + hapus log lama |
 | `config.env.example` | Contoh pengaturan (token, password, port, tarif listrik, dll) |
 | `deploy/install-server.ps1` | Pasang server di Windows sebagai "service" (Task Scheduler) + firewall + backup |
+| `deploy/install-server.sh` | Pasang server di CentOS 9 (systemd + firewalld + backup) |
+| `deploy/export-server.ps1` | Bungkus data server Windows untuk dipindah ke Linux, lihat `deploy/MIGRASI-CENTOS9.md` |
 | `agent/logrok-agent.ps1` | Agent yang jalan di setiap PC klien |
 | `agent/install-agent.bat` / `.ps1` | Pemasang agent (1 PC, atau massal lewat GPO) |
 | `tools/simulate.py` | Isi database demo dengan PC palsu untuk mencoba dashboard |
@@ -87,12 +94,13 @@ monitor, dan perubahan IP/MAC.
 
 ### Apa yang dipasang di PC klien
 - Folder `C:\ProgramData\LOG-ROK` yang hanya bisa dibuka SYSTEM dan Administrator, jadi token tidak terbaca user biasa.
-- Tiga tugas terjadwal yang berjalan sebagai SYSTEM dan tersembunyi:
+- Empat tugas terjadwal yang berjalan sebagai SYSTEM dan tersembunyi:
   | Tugas | Kapan | Yang dikirim |
   |---|---|---|
   | `LOG-ROK Startup` | PC menyala | "nyala" + inventaris lengkap |
   | `LOG-ROK Heartbeat` | tiap 5 menit | "masih nyala" + CPU/RAM/disk C:/jaringan, inventaris tiap 24 jam |
   | `LOG-ROK Shutdown` | shutdown/restart | "mati" |
+  | `LOG-ROK Perintah` | hanya saat petugas mengirim pesan atau restart | hasil perintah |
 - Tidak ada jendela atau ikon, dan pengguna tidak perlu melakukan apa pun. Setiap laporan butuh 1–3 detik lalu agent berhenti.
   Agent menunggu acak 0–60 detik sebelum mengirim, supaya 1000 PC tidak melapor bersamaan.
 
@@ -103,11 +111,15 @@ Hapus agent: jalankan `agent\uninstall-agent.ps1` sebagai Administrator.
 ## 3. Cara pakai sehari-hari
 
 1. **Pasang agent di semua PC**, lalu tunggu 1–2 hari kerja.
+   **Dashboard** menampilkan setiap PC sebagai satu orang, diperbarui tiap 30 detik. PC menyala ada di lobi, PC mati ada di kemah.
+   Makin lama PC biasa menyala, wajahnya makin merah dan geraknya makin pelan: 24 jam sering duduk, 3 hari terduduk lemas, 7 hari tergeletak.
+   PC pelayanan tidak pernah lelah. PC yang baru dipasangi agent masuk sendiri lewat gerbang taman, dan peta bertambah satu petak setiap sekitar 70 PC.
+   Klik orangnya untuk melihat rincian atau mengubah jenis PC.
 2. Buka **Nyala / Mati** dan klik filter **Perlu tindakan**:
-   - 🟡 *Nyala ≥24 jam – pelayanan?* artinya PC belum ditentukan jenisnya. Pilih **Pelayanan** bila memang harus nyala terus
+   - 🟡 *≥24 jam: pelayanan?* artinya PC belum ditentukan jenisnya. Pilih **Pelayanan** bila memang harus nyala terus
      (loket, IGD, server kecil), atau **PC biasa** bila tidak. Isi catatan, misalnya "Loket 1", lalu klik **Simpan**.
-   - 🔴 *Nyala ≥24 jam – harus dimatikan* artinya PC biasa yang lupa dimatikan. Hubungi unitnya.
-   - 🟢 *PC pelayanan* boleh nyala terus.
+   - 🔴 *≥24 jam: matikan* artinya PC biasa yang lupa dimatikan. Hubungi unitnya.
+   - 🟢 *Pelayanan* boleh nyala terus.
 3. Kartu **kWh / Rp** menunjukkan pemakaian listrik PC non-pelayanan yang pernah nyala ≥24 jam dalam 7 hari terakhir,
    sebagai gambaran potensi penghematan. Daya dan tarif bisa diatur di `config.env`.
 4. **PC Bermasalah** berisi daftar tugas support, diurutkan dari masalah paling penting:
@@ -119,6 +131,18 @@ Hapus agent: jalankan `agent\uninstall-agent.ps1` sebagai Administrator.
 7. **Log Kejadian**: PC baru, nyala, mati, ganti IP, ganti nama, ganti MAC (kartu jaringan diganti), nama ganda.
 
 Kotak **Cari** di kanan atas bisa mencari berdasarkan nama PC, IP, MAC, serial number, user, atau catatan.
+
+### Pesan restart dan restart dari jauh
+Buka halaman detail PC, lalu lihat panel **Restart**. Perlu agent versi 1.1 atau lebih baru dan password dashboard.
+
+- **Kirim pesan restart**: kotak pesan muncul di layar PC. PC tidak di-restart otomatis. Boleh untuk semua jenis PC.
+  Di Dashboard, klik PC-nya lalu **Ingatkan restart**.
+- **Restart dari jauh**: hanya untuk PC berjenis **PC biasa**. Petugas harus mengingatkan pengguna untuk menyimpan dokumen
+  dan mencentang konfirmasinya. PC menampilkan peringatan dan hitung mundur 5, 10, atau 15 menit, lalu restart paksa.
+- Perintah diambil agent saat heartbeat, jadi mulai dalam sekitar 6 menit. Perintah yang tidak diambil dalam 15 menit kedaluwarsa.
+- Petugas bisa membatalkan selama hitung mundur. Bila server tidak bisa dihubungi di akhir hitung mundur, PC tidak di-restart.
+- Nama petugas, waktu, dan hasil tercatat di **Log Kejadian** (jenis `perintah`). Nama diisi sendiri karena dashboard memakai satu password bersama.
+- Server hanya bisa meminta dua hal ini, bukan menjalankan perintah bebas. Koneksi masih HTTP, jadi pakai hanya di jaringan internal tepercaya.
 
 ### Bagaimana "nyala" dan "mati" ditentukan
 - **Nyala** dihitung sejak jam boot Windows.

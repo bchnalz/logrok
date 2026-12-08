@@ -140,10 +140,31 @@ class T(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(json.loads(out)["need_inventory"])
         self.assertEqual(wsgi("POST", "/api/report", b"{bad", {"HTTP_X_TOKEN": "rahasia"})[0], 400)
-        for p in ("/", "/?f=tindakan&p=2", "/masalah", "/inventaris", "/log", "/pc/AA-BB-CC-00-00-05", "/export.csv", "/inventaris.csv"):
+        for p in ("/", "/nyala", "/nyala?f=nyala", "/?f=tindakan&p=2", "/masalah", "/inventaris", "/log", "/pc/AA-BB-CC-00-00-05", "/export.csv", "/inventaris.csv"):
             st, out = wsgi("GET", p)
             self.assertEqual(st, 200, p)
             self.assertNotIn("Error:", out)
+
+    def test_map_data(self):
+        now = L.now_utc()
+        rep(event="startup", boot=now - timedelta(hours=30), t=now, inventory={"cpu": "Intel(R) Core(TM) i3-7100 CPU @ 3.90GHz", "ram_gb": 4})
+        st, out = wsgi("GET", "/api/peta")
+        self.assertEqual(st, 200)
+        d = json.loads(out)
+        pc = next(p for p in d["pcs"] if p["mac"] == "AA-BB-CC-00-00-01")
+        self.assertEqual((pc["name"], pc["role"], pc["inv"]), ("PC-01", "belum", "Intel Core i3-7100, RAM 4 GB"))
+        self.assertIsNone(pc["ss"][-1][1])
+        self.assertAlmostEqual((d["now"] - pc["ss"][-1][0]) / 3600, 30, delta=0.1)
+
+    def test_dashboard_is_offline(self):
+        page = L.asset("dashboard.html").decode("utf-8")
+        self.assertNotIn("http://", page)
+        self.assertNotIn("https://", page)
+        self.assertEqual(L.asset("sofia-sans.woff2")[:4], b"wOF2")
+        self.assertEqual(L.asset("peta.jpg")[:3], bytes((255, 216, 255)))
+        for text in (L.asset("orang.js").decode("utf-8"), L.asset("peta.js").decode("utf-8"), wsgi("GET", "/peta.js")[1], L.page("Uji", "")):
+            self.assertNotIn("http://", text)
+            self.assertNotIn("https://", text)
 
     def test_cleanup(self):
         rep(event="startup", boot=T0 - timedelta(days=800), t=T0 - timedelta(days=800))
@@ -151,6 +172,143 @@ class T(unittest.TestCase):
         n_ev, n_sess, _ = L.cleanup()
         self.assertGreater(n_ev, 0)
         self.assertEqual(n_sess, 1)
+
+
+M = "AA-BB-CC-00-00-01"
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        T.setUp(self)
+        L.ADMIN_PASS = "uji"
+        self.hb(0)
+        L.update_settings({"mac": [M], "role": ["biasa"]})
+
+    def tearDown(self):
+        L.ADMIN_PASS = ""
+
+    def hb(self, minute, boot=T0, ver="1.1", event="heartbeat"):
+        return rep(t=T0 + timedelta(minutes=minute), boot=boot, agent_version=ver, event=event)
+
+    def test_map_remind(self):
+        def get():
+            p = L.map_data()["pcs"][0]
+            return p["ingat"], p["cmd"]
+        rep(t=L.now_utc(), boot=L.now_utc() - timedelta(hours=1), agent_version="1.1")
+        self.assertEqual(get()[0], "bisa")
+        L.create_command(M, "pesan", "Budi", "Mohon restart")
+        self.assertEqual(get()[1], "Pesan restart: menunggu")
+        with L.db() as c:
+            c.execute("UPDATE computers SET agent_version='1.0'")
+        self.assertEqual(get()[0], "lama")
+        L.ADMIN_PASS = ""
+        self.assertEqual(get()[0], "")
+
+    def make(self, minute=1, kind="restart", **kw):
+        args = {"officer": "Budi", "message": "Mohon restart", "minutes": 5, "confirmed": True}
+        args.update(kw)
+        L.create_command(M, kind, now=T0 + timedelta(minutes=minute), **args)
+
+    def st(self, cid, state, minute):
+        return L.handle_command({"mac": M, "id": cid, "state": state, "users": True}, now=T0 + timedelta(minutes=minute))["go"]
+
+    def last(self):
+        with L.db() as c:
+            return c.execute("SELECT * FROM commands ORDER BY id DESC LIMIT 1").fetchone()
+
+    def refused(self, text, **kw):
+        with self.assertRaises(L.CommandError) as cm:
+            self.make(**kw)
+        self.assertIn(text, str(cm.exception))
+
+    def test_message(self):
+        self.make(kind="pesan")
+        cmd = self.hb(5)["command"]
+        self.assertEqual((cmd["kind"], cmd["message"]), ("pesan", "Mohon restart"))
+        self.assertNotIn("command", self.hb(6))          # hanya diserahkan satu kali
+        self.assertTrue(self.st(cmd["id"], "mulai", 6))
+        self.st(cmd["id"], "tampil", 6)
+        self.assertEqual(self.last()["status"], "selesai")
+        self.assertFalse(self.st(cmd["id"], "siap", 20))  # pesan tidak pernah berubah jadi restart
+
+    def test_restart_full(self):
+        self.make()
+        cid = self.hb(5)["command"]["id"]
+        self.assertTrue(self.st(cid, "mulai", 5))
+        self.assertTrue(self.st(cid, "tampil", 5))
+        self.assertFalse(self.st(cid, "siap", 7))         # belum waktunya
+        self.assertTrue(self.st(cid, "cek", 8))
+        self.assertTrue(self.st(cid, "siap", 10))
+        self.assertFalse(self.st(cid, "siap", 10))        # izin hanya satu kali
+        self.hb(10)
+        self.assertEqual(self.last()["status"], "restart")
+        self.hb(12, boot=T0 + timedelta(minutes=11), event="startup")
+        self.assertEqual(self.last()["status"], "selesai")
+
+    def test_cancel_and_role_change_stop_restart(self):
+        self.make()
+        cid = self.hb(5)["command"]["id"]
+        self.st(cid, "tampil", 5)
+        L.cancel_command(M, cid, now=T0 + timedelta(minutes=7))
+        self.assertFalse(self.st(cid, "cek", 8))
+        self.assertFalse(self.st(cid, "siap", 10))
+        self.make(minute=11)
+        cid = self.hb(12)["command"]["id"]
+        self.st(cid, "tampil", 12)
+        L.update_settings({"mac": [M], "role": ["pelayanan"]})
+        self.assertFalse(self.st(cid, "siap", 17))
+        self.assertEqual(self.last()["status"], "batal")
+
+    def test_refusals(self):
+        self.refused("Ingatkan pengguna", confirmed=False)
+        self.refused("nama petugas", officer="  ")
+        self.refused("hitung mundur", minutes=0)
+        L.update_settings({"mac": [M], "role": ["pelayanan"]})
+        self.refused("PC pelayanan")
+        self.make(kind="pesan")
+        self.refused("Masih ada perintah", kind="pesan")
+        L.update_settings({"mac": [M], "role": ["belum"]})
+        self.refused("PC sedang mati", minute=60)
+        self.hb(61, ver="1.0")
+        self.refused("versi lama", minute=62)
+        L.ADMIN_PASS = ""
+        self.refused("password")
+
+    def test_expired_is_never_delivered(self):
+        self.make()
+        self.assertNotIn("command", self.hb(5, ver="1.0"))
+        self.assertNotIn("command", self.hb(10, event="startup"))
+        self.assertNotIn("command", self.hb(17))
+        self.assertEqual(self.last()["status"], "kedaluwarsa")
+
+    def test_http(self):
+        import base64
+        from urllib.parse import urlencode
+        real, L.now_utc = L.now_utc, lambda: T0 + timedelta(minutes=2)
+        try:
+            auth = {"HTTP_AUTHORIZATION": "Basic " + base64.b64encode(b"admin:uji").decode()}
+            form = {"mac": M, "k": "restart", "petugas": "<b>Budi", "menit": "10", "diingatkan": "1"}
+
+            def post(path, headers=auth, **kw):
+                return wsgi("POST", path, urlencode({**form, **kw}).encode(), headers)
+            for k in ("pesan", "restart"):
+                st, out = wsgi("GET", f"/perintah?mac={M}&k={k}", b"", auth)
+                self.assertEqual(st, 200)
+            self.assertIn("menyimpan", out)
+            self.assertEqual(post("/perintah", headers={}, kunci=L.CSRF)[0], 401)
+            self.assertEqual(post("/perintah")[0], 403)
+            self.assertEqual(post("/perintah", kunci=L.CSRF, diingatkan="")[0], 400)
+            self.assertIsNone(self.last())
+            self.assertEqual(post("/perintah", kunci=L.CSRF)[0], 303)
+            st, out = wsgi("GET", "/pc/" + M, b"", auth)
+            self.assertIn("&lt;b&gt;Budi", out)
+            self.assertNotIn("<b>Budi", out)
+            self.assertEqual(post("/perintah/batal", kunci=L.CSRF, id=self.last()["id"])[0], 303)
+            self.assertEqual(self.last()["status"], "batal")
+            self.assertEqual(wsgi("POST", "/api/command", b"{}", {"HTTP_X_TOKEN": "salah"})[0], 401)
+            self.assertEqual(wsgi("POST", "/api/command", b"{}", {"HTTP_X_TOKEN": "rahasia"})[0], 400)
+        finally:
+            L.now_utc = real
 
 
 if __name__ == "__main__":

@@ -21,14 +21,23 @@ if (-not $isAdmin) { Write-Host 'Jalankan sebagai Administrator (klik kanan > Ru
 
 # 1. Salin agent + konfigurasi
 New-Item -ItemType Directory -Path $Dest -Force | Out-Null
+
+# Hanya SYSTEM & Administrators yang boleh membaca/mengubah folder ini (token tidak terbaca user biasa).
+# Izin dipasang di folder saja (tanpa /T) sebelum file disalin, lalu file mewarisinya.
+# Dengan /T, (OI)(CI) ikut dipasang ke file dan membuat daftar izin file kosong (Access denied untuk semua).
+& icacls.exe $Dest /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Host "Gagal mengatur izin folder $Dest" -ForegroundColor Red; exit 1 }
+# Perbaiki file sisa instalasi lama yang izinnya kosong: kembalikan ke izin warisan folder
+if (Get-ChildItem -Path $Dest -Force) {
+    & icacls.exe "$Dest\*" /reset /T /C /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Host "Gagal memperbaiki izin file lama di $Dest" -ForegroundColor Red; exit 1 }
+}
+
 Copy-Item -Path (Join-Path $PSScriptRoot 'logrok-agent.ps1') -Destination $Agent -Force
 [ordered]@{ server = $Server.TrimEnd('/'); token = $Token; interval = $IntervalMinutes; send_user = -not $NoUser } |
     ConvertTo-Json | Set-Content -Path (Join-Path $Dest 'config.json') -Encoding UTF8
 
-# Hanya SYSTEM & Administrators yang boleh membaca/mengubah folder ini (token tidak terbaca user biasa)
-& icacls.exe $Dest /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /Q | Out-Null
-
-# 2. Daftarkan 3 tugas terjadwal (jalan sebagai SYSTEM, tersembunyi)
+# 2. Daftarkan 4 tugas terjadwal (jalan sebagai SYSTEM, tersembunyi)
 $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 function New-Act([string]$mode) {
     New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Agent`" -Mode $mode"
@@ -37,7 +46,7 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
     -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 4) -Hidden
 
-foreach ($n in 'LOG-ROK Startup', 'LOG-ROK Heartbeat', 'LOG-ROK Shutdown') {
+foreach ($n in 'LOG-ROK Startup', 'LOG-ROK Heartbeat', 'LOG-ROK Shutdown', 'LOG-ROK Perintah') {
     Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
 }
 
@@ -59,6 +68,12 @@ $sdSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfG
     -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -Hidden
 Register-ScheduledTask -TaskName 'LOG-ROK Shutdown' -Action (New-Act 'shutdown') -Principal $principal -Settings $sdSettings `
     -Trigger $ev -Description 'LOG-ROK: lapor PC dimatikan' | Out-Null
+
+# d) pesan / restart dari petugas. Tanpa jadwal: hanya dimulai oleh heartbeat saat server punya perintah untuk PC ini
+$cmdSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew `
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -Hidden
+Register-ScheduledTask -TaskName 'LOG-ROK Perintah' -Action (New-Act 'command') -Principal $principal -Settings $cmdSettings `
+    -Description 'LOG-ROK: tampilkan pesan atau restart atas permintaan petugas IT' | Out-Null
 
 Write-Host "LOG-ROK Agent terpasang di $Dest (server: $Server, heartbeat tiap $IntervalMinutes menit)" -ForegroundColor Green
 

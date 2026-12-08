@@ -31,6 +31,9 @@ if (-not $py) {
 $pyArgsPrefix = if ($py -match 'py\.exe$') { '-3 ' } else { '' }
 $ver = & $py @(if ($pyArgsPrefix) { '-3' }) -c "import sys;print('%d.%d' % sys.version_info[:2])"
 if ([version]$ver -lt [version]'3.9') { Write-Host "Python $ver terlalu lama, minimal 3.9" -ForegroundColor Red; exit 1 }
+# Tugas berjalan sebagai SYSTEM, dan launcher py.exe tidak menemukan Python milik user. Pakai python.exe langsung.
+$py = (& $py @(if ($pyArgsPrefix) { '-3' }) -c "import sys;print(sys.executable)").Trim()
+$pyArgsPrefix = ''
 Write-Host "Python $ver : $py"
 
 # 2. config.env
