@@ -89,6 +89,16 @@ h1{margin:0;font-size:21px;line-height:1.15;font-weight:700;text-wrap:balance}
 .btn:disabled{filter:grayscale(.6) brightness(.8)}
 .zoom{align-items:flex-end}.zoom .btn{width:36px;padding:0;font-size:20px;line-height:1}.zoom #fit{font-size:13px;width:auto;padding:0 8px}
 .tip{position:absolute;left:0;top:0;pointer-events:none;width:226px;z-index:3}
+/* sapaan PC yang dipilih: balon kata di atas kepalanya */
+.sapa{position:absolute;left:0;top:0;z-index:3;pointer-events:none;width:max-content;max-width:min(270px,70vw)}
+.sapa .box{background:#3a2414;transform-origin:var(--ex,50%) 100%}
+.sapa .in{background:#fff6dc;color:#2b1d12;font-size:14.5px;font-weight:600;line-height:1.35;padding:8px 12px 9px}
+.sapa .sisa{visibility:hidden}
+.sapa .ekor{position:absolute;top:calc(100% - 2px);left:var(--ex,50%);width:14px;height:10px;margin-left:-7px;background:#3a2414;clip-path:polygon(0 0,100% 0,50% 100%)}
+.sapa .ekor::after{content:'';position:absolute;left:3px;top:0;width:8px;height:6px;background:#fff6dc;clip-path:polygon(0 0,100% 0,50% 100%)}
+.sapa.pop .box{animation:sapaPop .45s cubic-bezier(.34,1.6,.6,1) both}.sapa.pop .ekor{animation:sapaEkor .45s ease-out both}
+@keyframes sapaPop{from{scale:.3;opacity:0}}@keyframes sapaEkor{0%,40%{opacity:0}}
+.diam .sapa *{animation:none!important}
 .tip .in{padding:8px 12px 10px}
 .tip b{font-size:15px}.tip strong{display:block;font-size:23px;line-height:1.15;font-weight:700}
 .tip p{margin:0;color:var(--soft);font-size:14px}.tip .pr{color:var(--redtx)}
@@ -248,6 +258,7 @@ select{height:34px;border:0;background:var(--pan3);padding:0 8px;color:var(--ink
   <div class="box news" id="news" aria-live="polite" hidden></div>
   <div class="box empty" id="empty" hidden><div class="in"><p><b>Belum ada PC terdaftar.</b></p><p>Jalankan install-agent.bat sebagai administrator di PC klien. PC akan masuk lewat gerbang taman setelah laporan pertamanya.</p></div></div>
   <div class="box tip" id="tip" hidden><div class="in"></div></div>
+  <div class="sapa" id="sapa" hidden aria-live="polite"><div class="box"><div class="in"></div></div><i class="ekor"></i></div>
   <section class="box sheet" id="sheet" hidden aria-label="Rincian PC"><div class="in"></div></section>
   <div id="kisah" hidden role="dialog" aria-modal="true" aria-labelledby="kj"><div class="kc"><div class="kw"><div class="kp">
     <canvas class="kh" width="816" height="270" aria-hidden="true"></canvas>
@@ -377,6 +388,8 @@ function live(p,dt){
   if(pool!=p.pool){p.pool=p.to=pool;if(still){settle(p);return}p.lv=pool==2?Math.floor(tired(p,p.lu??0)):0;p.cross=true;p.path=null;p.mode='ready';p.old=p.slot;p.bye=rr(1.6,3.4)+(p.lag||0);p.lag=0;if(p.slot&&p.slot.k=='bag')p.y+=0}
   if(p.bye>0){p.bye-=dt;if(p.bye<=0){if(spend())go(p);else p.bye=.05}return}
   if(!p.cross){if(down(p)){if(p.mode!='down'){if(p.slot&&!p.path){p.x=p.slot.ax;p.y=p.slot.ay}p.path=null;drop(p);p.mode='down';p.dir='d'}return}if(p.mode=='down'){p.mode='roam';p.t=1}}
+  /* yang sedang dipilih berhenti di tempat dan menghadap kita (kecuali sedang pindah dunia) */
+  if(p==sel&&!p.cross){if(p.path){p.hold=Math.max(p.hold||0,.3);p.dir='d'}return}
   if(!p.path){if((p.t-=dt)<=0&&spend())go(p);return}
   /* yang mulai capek berhenti sebentar untuk mengatur napas */
   if(p.hold>0){p.hold-=dt;return}if(ex4(p)==2&&!p.cross&&(p.rest-=dt)<0){p.hold=rr(1.5,3.5);p.rest=rr(4,9);return}
@@ -403,7 +416,8 @@ function zoomTo(z,sx=ox(),sy=oy()){const [wx,wy]=toW(sx,sy,goal);goal.z=z;goal.x
 function zoomBy(d,sx,sy){const l=levels(),e=goal.z*1e-3,z=d>0?l.find(v=>v>goal.z+e):l.filter(v=>v<goal.z-e).at(-1);if(z){if(follow&&sx!=null)follow=null;zoomTo(z,sx,sy)}}
 const toW=(sx,sy,c=cam)=>[(sx-ox())/c.z+c.x,(sy-oy())/c.z+c.y],toS=(x,y)=>[(x-cam.x)*cam.z+ox(),(y-cam.y)*cam.z+oy()];
 const here=p=>[p.x,p.y-12];
-function fly(p){vel=null;const z=z1();if(goal.z<z*.99){goal.z=z;[goal.x,goal.y]=here(p);bound(goal)}reveal(p);wake()}
+/* dari daftar atau pencarian: zoom dekat dan pusatkan ke orangnya */
+function fly(p){vel=null;const z=Math.max(z1(),levels().reduce((a,b)=>Math.abs(b-2)<Math.abs(a-2)?b:a));if(goal.z<z*.99)goal.z=z;[goal.x,goal.y]=here(p);bound(goal);wake()}
 
 /* ---------- menggambar ---------- */
 function text(s,x,y,size,col,wt=700){cx.font=`${wt} ${size}px ${FAM}`;cx.textAlign='center';cx.textBaseline='middle';cx.fillStyle=col;cx.fillText(s,x,y)}
@@ -478,7 +492,7 @@ function draw(){
   const ban=(s,n,x,y,c)=>{const f=clamp(Z*19,15,27),g=clamp(Z*12.5,12,17),[X,Y]=sc(x,y);cx.font=`600 ${g}px ${FAM}`;let w=cx.measureText(n).width;cx.font=`800 ${f}px ${FAM}`;w=Math.max(w,cx.measureText(s).width)+24;const h=f*1.15+g*1.3+8;cx.fillStyle='rgba(20,22,38,.9)';cx.fillRect(X-w/2,Y,w,h);cx.fillStyle=c;cx.fillRect(X-w/2,Y+h-2,w,2);text(s,X,Y+4+f*.6,f,c,800);text(n,X,Y+3+f*1.15+g*.65,g,'#f2f3f7',600)};
   if(Z>=.3)for(const t of V){ban('Online World','Menampilkan PC yang sedang online',t.x+338+L1,t.y+5,'#ffd98a');ban('Offline World','Menampilkan PC yang sedang offline',t.x+PX(1160),t.y+5,'#c8d6ff')}
   for(const p of new Set([sel,hov]))if(p){const c=box(p),[X,Y]=sc(c[0]-2,c[1]-2),w=(c[2]+4)*Z,h=(c[3]+3)*Z,l=Math.min(12,w/3),o=still?0:Math.round(1.5+1.5*Math.sin(tm*5));cx.fillStyle=p==sel?'#ffcb52':'#fff';for(const [a,b,i,j] of [[X-o,Y-o,1,1],[X+w+o,Y-o,-1,1],[X-o,Y+h+o,1,-1],[X+w+o,Y+h+o,-1,-1]]){cx.fillRect(a,b,l*i,3*j);cx.fillRect(a,b,3*i,l*j)}}
-  tip();
+  tip();sapa();
 }
 function tip(){const e=$('tip'),p=hov;if(!p||p==sel||drag){e.hidden=true;return}const s=p.u==null?seenAt(p):null,tx=`<b>${esc(p.name)}</b><strong>${p.u!=null?dur(p.u):'Offline'}</strong><p>${p.u!=null?'Online sejak '+stamp(-p.u):'Terakhir terlihat '+(s!=null?stamp(s):'-')}</p><p>${ROLE[p.role]}, ${esc(p.ip)}</p>${p.note?`<p>${esc(p.note)}</p>`:''}<p>Sedang ${DOING(p)}</p>${p.prob.length?`<p class="pr">${esc(p.prob[0][1])}</p>`:''}`;
   e.hidden=false;if(e.t!=tx){e.t=tx;e.firstElementChild.innerHTML=tx}const [X,Y]=toS(...here(p)),w=e.offsetWidth,h=e.offsetHeight,o=26*cam.z;e.style.transform=`translate(${Math.round(X+o+w<VW-I.r-6?X+o:X-o-w)}px,${Math.round(clamp(Y-h/2,6,VH-h-6))}px)`}
@@ -492,7 +506,9 @@ function step(ts){
   if(!still&&cam.z>.45)for(const t of tiles)PETA.gerak(t,dt);
   if(follow)reveal(follow);
   if(vel&&!drag){goal.x-=vel[0]*dt/cam.z;goal.y-=vel[1]*dt/cam.z;bound(goal);cam.x=goal.x;cam.y=goal.y;const f=Math.exp(-dt*5);vel=[vel[0]*f,vel[1]*f];if(Math.hypot(...vel)<12)vel=null;busy=true}
-  const e=still?1:1-Math.exp(-dt*(follow?3.5:8));for(const k of ['x','y'])cam[k]+=(goal[k]-cam[k])*e;cam.z*=Math.pow(goal.z/cam.z,e);if(Math.abs(cam.z/goal.z-1)<.004)cam.z=goal.z;else busy=true;if(Math.hypot(goal.x-cam.x,goal.y-cam.y)>.1)busy=true;
+  const e=still?1:1-Math.exp(-dt*(follow?3.5:8));for(const k of ['x','y'])cam[k]+=(goal[k]-cam[k])*e;cam.z*=Math.pow(goal.z/cam.z,e);if(Math.abs(cam.z/goal.z-1)<.004)cam.z=goal.z;else busy=true;
+  /* zoom memberi sedikit blur gerak, makin cepat makin buram, hilang saat berhenti */
+  {const r=Math.abs(Math.log(cam.z/(step.z||cam.z)))/Math.max(dt,.008);step.z=cam.z;let b=still?0:Math.min(2.6,r*.9);if(b<.25)b=0;if(Math.abs(b-(step.b||0))>.2||!b&&step.b){step.b=b;cv.style.filter=b?`blur(${b.toFixed(1)}px)`:''}}if(Math.hypot(goal.x-cam.x,goal.y-cam.y)>.1)busy=true;
   moving=busy;hov=mouse&&!drag?find(...mouse):null;cv.style.cursor=drag?'grabbing':hov||mouse&&onPapan(...mouse)?'pointer':'grab';draw();if(!still||busy)wake();else last=0}
 /* peta sudah tergambar: tirai menajam lalu hilang */
 const angkat=()=>{const t=$('tirai');if(!t||t.classList.contains('lepas'))return;const kb=t.querySelector('.kb'),n=performance.now();
@@ -542,6 +558,41 @@ function detail(p){
   <div class="days" role="img" aria-label="Jam nyala per hari: ${perDay.map(d=>d[0]+' '+num(d[1],1)).join(', ')}">${perDay.map(d=>`<span><div><i style="height:${d[1]/24*100}%"></i></div>${d[0]}<br>${Math.round(d[1])}j</span>`).join('')}</div>
   <dl class="kv">${ls.map((s,k)=>`<dt>${k?'':'Sesi terakhir'}</dt><dd>${stamp(s[0])} – ${s[1]==null?'sekarang':stamp(s[1])} (${dur((s[1]??0)-s[0])})</dd>`).join('')}${p.user?`<dt>User</dt><dd>${esc(p.user)}</dd>`:''}<dt>Inventaris</dt><dd>${esc(p.inv||'belum dilaporkan')}</dd>${p.note?`<dt>Catatan</dt><dd>${esc(p.note)}</dd>`:''}</dl>
   <label class="role">Jenis PC <output id="rerr"></output><select data-role="${esc(p.mac)}" id="role">${Object.entries(ROLE).map(([k,v])=>`<option value="${k}"${k==p.role?' selected':''}>${v}</option>`).join('')}</select></label><a class="full" href="/pc/${encodeURIComponent(p.mac)}">Rincian lengkap, catatan, dan restart</a>`}
+
+/* ---------- sapaan: PC yang dipilih menyapa sesuai keadaannya ---------- */
+/* {n} nama, {j} lama nyala, {a} kegiatan, {m} masalah, {i} alamat cek internet, {c} perintah */
+const SAPA={
+  tidur:['Zzz… {n} lagi tidur. Bangunin aku kalau ada kerjaan ya.','Shhh, aku lagi istirahat di Offline World. Listrik hemat, hati tenang.','Aku offline dulu ya. Lagi mimpi punya RAM 32 GB…','Lagi {a}. Jangan dinyalakan kalau nggak perlu, biar tagihan listrik ikut tidur.','Zzz… eh, ada yang nyariin? Aku lagi cuti dari jaringan.','Offline itu bukan malas, ini namanya recharge.','Kalau mau ketemu aku, tekan tombol power. Aku nggak gigit kok.','Jangan ganggu, ini jam tidur siangku. Atau malam? Pokoknya tidur.'],
+  masuk:['Eh, aku dinyalakan! Tunggu, cari sandal dulu…','Otw Online World! Siap kerja lagi.','Bangun, cuci muka, sambung ke jaringan. Gas!','Selamat pagi dunia! Eh, ini pagi bukan sih?'],
+  pulang:['Dadah! Aku pulang ke Offline World dulu.','Shift-ku selesai. Sampai jumpa besok!','Akhirnya dimatikan juga… terima kasih, userku!','Pamit dulu ya. Jangan kangen.'],
+  perintah:['Ada titipan buatku: {c}. Sebentar, sedang kuproses.','Perintahmu sudah masuk antrean: {c}.','Siap, Bos! Aku lagi mengerjakan: {c}.'],
+  putus:['Halo? Halo? Internetku putus, ping ke {i} nggak dibalas.','Aku nyala tapi nggak bisa browsing. Tolong cek kabel LAN-ku dong.','{i} nggak mengangkat teleponku. Kami lagi break kayaknya.','Sinyal hilang. Rasanya kayak tersesat di hutan tanpa Wi-Fi.','Tolong cek jaringanku, sepi banget hidup tanpa internet.'],
+  sakit:['Aku lagi nggak enak badan: {m}. Tolong periksa ya.','Uhuk… {m}. Bisa panggilkan dokter IT?','Jujur, aku ada masalah: {m}. Jangan bilang siapa-siapa ya.','Badanku nggak beres nih. Katanya: {m}.','Kalau aku lemot, maafkan. Penyebabnya: {m}.','Tolong rawat aku. Diagnosis hari ini: {m}.'],
+  koma:['Sudah {j} aku nyala tanpa tidur… aku melihat cahaya biru… itu layar BSOD ya?','{j} nonstop. Aku sudah lupa rasanya restart. Tolong ingatkan userku…','Tolong… restart… aku… sekarang… (ngos-ngosan)','Rekor pribadi: {j} tanpa istirahat. Ini bukan prestasi, ini tanda bahaya!','Kalau hari ini aku belum direstart, aku mau bikin surat wasiat buat hard disk-ku.','Kipasku sudah mulai berdoa. Tolong bilang ke userku: restart, please.'],
+  ambruk:['Aku sudah {j} nyala. Kakiku gemetar, tolong infokan userku buat restart dong.','Tolong bilang ke userku, aku butuh restart biar bisa istirahat sebentar.','{j} kerja terus. Aku bukan robot… eh, aku memang robot, tapi tetap capek.','Mata panda, RAM penuh, kipas ngos-ngosan. Restart aku dong!','Aku rebahan dulu ya. Kalau sempat, minta userku matikan aku nanti sore.','Tolong sampaikan ke userku: tombol Restart itu temanku, bukan musuhku.','Uptime-ku {j}. Rasanya kayak lembur tiga shift berturut-turut.'],
+  capek:['Udah {j} nih nyala terus. Tolong infokan userku, kasih aku restart dong biar bisa istirahat.','Aku mulai ngantuk. Matikan aku sepulang kerja ya?','Kalau userku pulang nanti, tolong ingatkan buat shutdown aku. Aku juga mau pulang.','Sudah {j}. Masih kuat sih… tapi restart sebentar kan nggak dosa.','Lagi {a}, tapi badanku pegal. Restart sebentar boleh?','Psst… userku lupa matikan aku kemarin. Bantu ingatkan ya!','Aku butuh restart, lebih dari aku butuh update Windows.'],
+  jaga:['Aku PC pelayanan, jaga 24 jam itu tugasku. Tapi restart sesekali tetap boleh lho.','Sudah {j} melayani tanpa libur. Kopi satu lagi, please.','Pelayanan nggak kenal kata pulang. Tapi aku kenal kata restart, kalau sempat.','Selama pasien masih datang, aku tetap siaga. {j} dan masih berdiri!','Aku memang dibuat untuk begadang. Tolong restart aku saat jam sepi ya.'],
+  bingung:['Aku ini PC biasa atau PC pelayanan sih? Tolong tentukan jenisku di kartu sebelah.','Sudah {j} nyala dan aku belum tahu jati diriku. Atur jenisku dong!','Siapa aku? Dari mana aku? Kenapa aku nyala {j}? Tolong isi jenis PC-ku.','Status: belum ditentukan. Perasaan: galau. Pilih jenisku di kartu ya.'],
+  mulai:['Sudah {j}. Masih semangat, tapi jangan lupa matikan aku sebelum pulang ya.','Hari ini lumayan sibuk. Lagi {a} buat melepas penat.','Aku masih oke kok. Tapi kalau besok pagi aku masih nyala, berarti ada yang lupa.','Setengah hari lebih kerja. Kipasku mulai bersenandung.','Jangan lupa shutdown aku nanti ya, keluargaku menunggu di Offline World.'],
+  segar:['Halo! Aku {n}, lagi {a}. Ada yang bisa kubantu?','Masih segar nih, baru {j}. Siap kerja!','Hai! Tenang, aku sehat walafiat.','Uptime {j}, mood bagus, kipas tenang. Hari yang indah!','Kamu ngeklik aku? Wah, aku jadi tersipu.','Semua beres di sini. Tinggal tunggu jam pulang.','Lagi {a}. Hidup PC biasa memang sederhana.','Aku sehat, internet lancar, user baik. Apa lagi yang kurang?'],
+  baru:['Baru bangun nih, {j} yang lalu. Masih loading semangat…','Selamat pagi! Eh, siang? Aku baru nyala, belum lihat jam.','Fresh from boot! Wangi RAM baru dibersihkan.','Aku baru masuk Online World. Masih cari tempat duduk.']};
+const lama=h=>{const m=Math.max(0,Math.floor(h*60)),d=Math.floor(m/1440),j=Math.floor(m%1440/60);return d?`${d} hari${j?' '+j+' jam':''}`:j?`${j} jam`:`${m%60||1} menit`};
+function sapaJenis(p){
+  if(p.bye>0||p.cross)return p.to==2?'pulang':'masuk';
+  if(p.u==null)return 'tidur';if(p.cmd)return 'perintah';if(INET&&p.net&&p.net[1]>=100)return 'putus';if(p.bad&&p.prob.length)return 'sakit';
+  const e=ex4(p);if(e>=2&&p.role=='pelayanan')return 'jaga';if(e>=2&&p.role=='belum')return 'bingung';
+  return ['segar','mulai','capek','ambruk','koma'][e]=='segar'&&p.u<1?'baru':['segar','mulai','capek','ambruk','koma'][e]}
+let SP={p:null,k:'',t:'',t0:0,n:-1},SPL={};
+function sapa(){const e=$('sapa'),p=sel;if(!p||!VW){if(!e.hidden)e.hidden=true;SP.p=null;return}
+  const k=sapaJenis(p);
+  if(SP.p!=p||SP.k!=k){const L=SAPA[k];let i=Math.floor(Math.random()*L.length);if(L.length>1&&i==SPL[k])i=(i+1)%L.length;SPL[k]=i;
+    const t=L[i].replace(/\{(\w)\}/g,(_,c)=>({n:p.name,j:lama(p.u??0),a:DOING(p),m:p.prob[0]?.[1]||'',i:INET,c:p.cmd||''})[c]);
+    SP={p,k,t,t0:performance.now(),n:-1};e.hidden=false;e.classList.remove('pop');void e.offsetWidth;if(!still)e.classList.add('pop')}
+  /* huruf muncul satu per satu seperti mengetik; ukuran balon tetap karena sisanya hanya disembunyikan */
+  const n=still?SP.t.length:Math.min(SP.t.length,Math.floor((performance.now()-SP.t0-120)/24));
+  if(n!=SP.n){SP.n=n;const m=Math.max(0,n);e.querySelector('.in').innerHTML=esc(SP.t.slice(0,m))+`<span class="sisa">${esc(SP.t.slice(m))}</span>`}
+  const b=box(p),[X,Y]=toS(b[0]+b[2]/2,b[1]),w=e.offsetWidth,h=e.offsetHeight,x=clamp(X-w/2,I.l+6,Math.max(I.l+6,VW-I.r-w-6)),y=Math.max(I.t+4,Y-h-10);
+  e.style.transform=`translate(${Math.round(x)}px,${Math.round(y)}px)`;e.style.setProperty('--ex',Math.round(clamp(X-x,12,w-12))+'px')}
 
 /* ---------- papan LOGROK: diklik membuka papan cerita ---------- */
 function onPapan(sx,sy){if(!PAP)return false;const [x,y]=toW(sx,sy),P=PETA.PAPAN;return tiles.some(t=>x>=t.x+P.x+8&&x<t.x+P.x+P.w-8&&y>=t.y+P.y+6&&y<t.y+P.y+P.h*.75)}
