@@ -3,5 +3,9 @@ config.env
 *.db-wal
 *.db-shm
 backup/
+rilis/
+*.pfx
+agent-logrok.zip
+logrok-migrasi.tar.gz
 __pycache__/
 *.pyc

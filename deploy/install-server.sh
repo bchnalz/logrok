@@ -61,6 +61,12 @@ cp "$SRC/run_local.py" "$SRC/backup.py" "$SRC/config.env.example" "$APP/"
 chown -R root:root "$APP/logrok" "$APP/run_local.py" "$APP/backup.py" "$APP/config.env.example"
 chmod -R u=rwX,go=rX "$APP/logrok" "$APP/run_local.py" "$APP/backup.py" "$APP/config.env.example"
 
+# Rilis agent yang sudah ditandatangani. Tanpa file ini server tetap jalan, hanya update agent yang tidak ditawarkan.
+if [ -f "$SRC/rilis/agent.json" ]; then
+  install -d -o root -g root -m 755 "$APP/rilis"
+  install -o root -g root -m 644 "$SRC/rilis/agent.json" "$APP/rilis/agent.json"
+fi
+
 STAMP="$(date +%Y%m%d-%H%M%S)"
 if [ "$REPLACE" = 1 ]; then
   # Data lama tidak dihapus, hanya dipindah ke folder backup

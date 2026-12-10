@@ -34,6 +34,7 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $root 'migrasi') -Force | Out-Null
     foreach ($d in 'logrok', 'tests', 'tools', 'deploy') { Copy-Item (Join-Path $App $d) $root -Recurse }
     foreach ($f in 'run_local.py', 'backup.py', 'config.env.example', 'README.md') { Copy-Item (Join-Path $App $f) $root }
+    if (Test-Path (Join-Path $App 'rilis')) { Copy-Item (Join-Path $App 'rilis') $root -Recurse }   # rilis agent yang sudah ditandatangani
     Get-ChildItem $root -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
     Copy-Item $cfg (Join-Path $root 'migrasi\config.env')
 

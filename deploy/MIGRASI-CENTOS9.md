@@ -93,5 +93,8 @@ Data yang masuk ke CentOS setelah langkah 4 tidak ikut kembali.
 | Backup sekarang | `systemctl start logrok-backup` |
 | Jadwal backup | `systemctl list-timers logrok-backup.timer` |
 | Perbarui program | Extract versi baru, lalu `bash LOG-ROK/deploy/install-server.sh` |
+| Terbitkan agent baru | Di Windows jalankan `terbitkan-agent.bat`, lalu salin `rilis\agent.json` ke `/opt/logrok/rilis/agent.json` (tidak perlu restart) |
+
+Kunci penerbit (`kunci\penerbit.pfx`) tidak ikut dipindah. Simpan di PC Windows tempat menerbitkan agent dan di flashdisk, bukan di server.
 
 Bila `LOGROK_PORT` diubah, jalankan ulang installer supaya service dan firewall ikut berubah.

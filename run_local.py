@@ -30,7 +30,7 @@ def load_env(path):
 
 load_env(os.path.join(HERE, "config.env"))
 sys.path.insert(0, HERE)
-from logrok.app import APP, APP_LONG, VERSION, ADMIN_PASS, DB_PATH, PG_URL, TOKEN, app, init_db  # noqa: E402
+from logrok.app import APP, APP_LONG, VERSION, ADMIN_PASS, DB_PATH, PG_URL, TOKEN, app, init_db, watch_server  # noqa: E402
 
 
 class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
@@ -53,6 +53,7 @@ def main():
     print(f"{APP} v{VERSION} ({APP_LONG})")
     print(f"Database : {'Postgres' if PG_URL else DB_PATH}")
     print(f"Dashboard: http://<IP-server>:{port}/   (Ctrl+C untuk berhenti)")
+    watch_server()
     httpd = make_server("0.0.0.0", port, app, server_class=ThreadingWSGIServer, handler_class=QuietHandler)
     httpd.serve_forever()
 
