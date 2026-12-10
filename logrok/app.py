@@ -2142,7 +2142,9 @@ def map_data():
         inet = inet_target(settings(d))
     for c in overview():
         inv = c["_inv"]
-        r = (c["_health"].get("ping") or {}).get(inet) if inet else None
+        pg = c["_health"].get("ping") or {}
+        r = pg.get(inet) if inet else None
+        g, gip = pg.get("gateway"), str((c["_health"].get("net") or {}).get("gateway") or "")[:39]
         spec = [short_cpu(inv.get("cpu")) if inv.get("cpu") else "", f"RAM {num(inv['ram_gb'])} GB" if inv.get("ram_gb") else ""]
         spec += [f"{d.get('type') or 'Disk'} {num(d.get('size_gb'))} GB" for d in inv.get("disks") or []]
         spec.append(inv.get("os_name") or "")
@@ -2155,6 +2157,8 @@ def map_data():
             "cari": " ".join(str(inv.get(k) or "") for k in ("serial", "model", "manufacturer", "bedesk_id")),
             "ss": sorted(([sec(x["start"]), sec(x["end_ts"])] for x in c["_sess"]), key=lambda x: x[0]),
             "net": [_num(r.get("ms")), _num(r.get("loss")) or 0] if isinstance(r, dict) else None,
+            # ping ke gateway: [alamat gateway, ms, loss]; ms/loss None bila agent belum melaporkan
+            "gw": [gip, _num(g.get("ms")), _num(g.get("loss")) or 0] if isinstance(g, dict) else ([gip, None, None] if gip else None),
         })
     return {"now": int(now_utc().timestamp()), "tz": TZ.utcoffset(None).total_seconds() / 3600, "watt": WATT, "tarif": TARIF,
             "long": LONG_HOURS, "pcs": pcs, "login": bool(ADMIN_PASS), "inet": inet}
