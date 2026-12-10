@@ -530,18 +530,25 @@ const isLong=p=>{const u=upAt(p,0);return u!=null&&u>=LONG};
 let listH='',fail=false;const btnOf=m=>[...document.querySelectorAll('#list [data-pc]')].find(b=>b.dataset.pc==m);
 function hud(){
   const on=pcs.filter(p=>upAt(p,0)!=null),lg=on.filter(isLong),m=lg.filter(p=>p.role=='biasa').length;
-  $('title').textContent=!pcs.length?'Belum ada PC terdaftar':m?`${m} PC perlu dimatikan atau direstart`:'Tidak ada PC yang perlu dimatikan';$('empty').hidden=!!pcs.length;document.querySelector('.quest').hidden=!pcs.length;
-  $('when').innerHTML=fail?`<span class="err">Server tidak menjawab. Data terakhir ${stamp(0)}, mencoba lagi otomatis.</span>`:`${DN[at(0).getUTCDay()]}, ${stamp(0)}. PC biasa yang menyala ${LONG} jam atau lebih. <a href="/nyala?f=tindakan">Buka daftarnya</a>`;
-  $('figs').innerHTML=[['PC online',on.length,'a'],['PC offline',pcs.length-on.length,''],['cek jenisnya',lg.filter(p=>p.role=='belum').length,'m'],['bermasalah tinggi',pcs.filter(p=>p.bad).length,'m'],['listrik 7 hari',num(pcs.reduce((a,p)=>a+p.kwh,0))+' kWh','m']].map(a=>`<div class="${a[2]}"><dt>${a[0]}</dt><dd>${a[1]}</dd></div>`).join('');
+  tulis($('title'),!pcs.length?'Belum ada PC terdaftar':m?`${m} PC perlu dimatikan atau direstart`:'Tidak ada PC yang perlu dimatikan',true);$('empty').hidden=!!pcs.length;document.querySelector('.quest').hidden=!pcs.length;
+  tulis($('when'),fail?`<span class="err">Server tidak menjawab. Data terakhir ${stamp(0)}, mencoba lagi otomatis.</span>`:`${DN[at(0).getUTCDay()]}, ${stamp(0)}. PC biasa yang menyala ${LONG} jam atau lebih. <a href="/nyala?f=tindakan">Buka daftarnya</a>`);
+  tulis($('figs'),[['PC online',on.length,'a'],['PC offline',pcs.length-on.length,''],['cek jenisnya',lg.filter(p=>p.role=='belum').length,'m'],['bermasalah tinggi',pcs.filter(p=>p.bad).length,'m'],['listrik 7 hari',num(pcs.reduce((a,p)=>a+p.kwh,0))+' kWh','m']].map(a=>`<div class="${a[2]}"><dt>${a[0]}</dt><dd>${a[1]}</dd></div>`).join(''));
   const l=(q?pcs.filter(hit):lg).map(p=>[p,upAt(p,0)]).sort((a,b)=>(b[1]??-1)-(a[1]??-1));
-  $('qh').innerHTML=(q?'Hasil cari':'Paling capek')+` <span>${l.length} PC</span>`;lipatkan(q);
+  tulis($('qh'),(q?'Hasil cari':'Paling capek')+` <span>${l.length} PC</span>`);lipatkan(q);
   const h=l.slice(0,80).map(([p,u])=>`<button data-pc="${esc(p.mac)}" aria-pressed="${p==sel}"><img class="f" alt="" src="${faceUrl(look(p),tired(p,u),u==null)}"><span><b>${esc(p.name)}</b><span>${u!=null?dur(u):'offline'}<span class="st">${p.role=='pelayanan'&&u!=null?', pelayanan':u>=LONG?(p.role=='biasa'?', matikan':', cek jenisnya'):''}</span></span></span></button>`).join('')||`<p>${q?'Tidak ada PC yang cocok.':'Semua segar. Tidak ada PC yang menyala 24 jam lebih.'}</p>`;
   const full=h+(l.length>80?`<p>dan ${l.length-80} PC lain. <a class="full" href="/nyala${q?'?q='+encodeURIComponent(q):'?f=tindakan'}">Buka tabel</a></p>`:'');
   if(listH!=full){const a=document.activeElement?.closest?.('#list')?document.activeElement.dataset.pc:null;listH=full;$('list').innerHTML=full;if(a)btnOf(a)?.focus({preventScroll:true})}
 }
 /* kartu PC masuk dari kanan (sedikit memantul) dan mendorong Paling capek ke kiri; saat ditutup keluar ke kanan dan Paling capek kembali */
+/* refresh data tiap 30 detik: kartu hanya ditulis ulang bila isinya berubah, dan gambar yang sama dipertahankan
+   supaya tidak berkedip; posisi gulir dan fokus juga tetap */
+function isiKartu(el,h){if(el.dataset.h==h)return;el.dataset.h=h;const t=document.createElement('template');t.innerHTML=h;
+  const lama=new Map([...el.querySelectorAll('img')].map(i=>[i.getAttribute('src'),i]));
+  for(const i of t.content.querySelectorAll('img')){const o=lama.get(i.getAttribute('src'));if(o){i.replaceWith(o);lama.delete(i.getAttribute('src'))}}
+  const y=el.scrollTop;el.replaceChildren(t.content);el.scrollTop=y}
+const tulis=(el,h,teks)=>{if(teks?el.textContent!=h:el.innerHTML!=h&&el.dataset.h!=h){if(teks)el.textContent=h;else{el.innerHTML=h;el.dataset.h=h}}};
 function card(){const s=$('sheet'),was=!s.hidden&&!s.classList.contains('pergi'),anim=!still&&!phone();stage.classList.toggle('det',!!sel);clearTimeout(card.t);
-  if(sel){s.firstElementChild.innerHTML=detail(sel);if(!was){s.classList.remove('pergi','muncul');s.hidden=false;if(anim){void s.offsetWidth;s.classList.add('muncul')}}}
+  if(sel){isiKartu(s.firstElementChild,detail(sel));if(!was){s.classList.remove('pergi','muncul');s.hidden=false;if(anim){void s.offsetWidth;s.classList.add('muncul')}}}
   else if(was){s.classList.remove('muncul');if(anim){s.classList.add('pergi');card.t=setTimeout(()=>{s.hidden=true;s.classList.remove('pergi')},320)}else s.hidden=true}
   setI()}
 function pick(p,onMap){sel=sel==p?null:p;follow=null;mouse=hov=null;
