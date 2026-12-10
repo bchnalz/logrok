@@ -1821,6 +1821,9 @@ tr:nth-child(3n+1) .st.on i{animation-duration:2.1s}tr:nth-child(3n+2) .st.on i{
 
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr));gap:12px;align-items:start;flex:none}
 .stack{display:grid;gap:12px}
+/* halaman PC: kartu mengalir ke kolom yang seimbang (tidak ada lubang), urut dari yang paling penting */
+.alir{columns:3 380px;column-gap:12px;flex:none}.alir>.panel{break-inside:avoid;margin-bottom:12px;display:block}
+.alir+.cols{margin-top:0}.cols.rata{align-items:stretch}
 .ph{display:flex;align-items:center;gap:8px;padding:8px 12px 6px}
 .ph .muted{margin-left:auto;font-size:13px}
 .pb{padding:4px 12px 12px}
@@ -1847,7 +1850,7 @@ tr:nth-child(3n+1) .st.on i{animation-duration:2.1s}tr:nth-child(3n+2) .st.on i{
 .sisip .hd{display:none}.sisip body{background:none}
 /* perpindahan halaman menyambung: kepala tetap, panel berubah ukuran, wajah PC ikut pindah, isi menajam dari buram */
 @view-transition{navigation:auto}
-.hd{view-transition-name:kepala}.sum,.head{view-transition-name:pita}.list,.cmd,.head+.cols{view-transition-name:panel}
+.hd{view-transition-name:kepala}.sum,.head{view-transition-name:pita}.list,.cmd,.head+.cols,.head+.alir{view-transition-name:panel}
 ::view-transition-group(*){animation-duration:.34s;animation-timing-function:cubic-bezier(.3,.9,.3,1)}
 ::view-transition-old(panel),::view-transition-new(panel),::view-transition-old(pita),::view-transition-new(pita){height:100%;width:100%;object-fit:none;object-position:top left;overflow:clip}
 ::view-transition-old(panel),::view-transition-old(pita){animation:pergi .18s ease-in both}
@@ -2662,12 +2665,11 @@ def render_pc(mac):
     body = f"""<div class="head"><a class="btn balik" data-balik hidden href="/nyala" title="Kembali ke daftar sebelumnya, sortir tetap">{icon("left")}Kembali</a><span class="p">{face(c, 54)}</span><h1>{e(c['hostname'] or mac)}</h1><span class="mono">{e(c['mac'])}</span>
 <span>{state(c['online'])} {since}</span>{role}<span class="muted">{e(c['note'])}</span>
 {tag(f"nama baru {x['nama_baru']} setelah restart", "s2") if x.get("nama_baru") else ""}</div>
-<div class="cols"><div class="stack">{panel("Masalah", probs, pad=True)}{command_panel(c, cmds, why)}{panel("Pengaturan PC ini", setform, pad=True)}
-{panel("Kondisi terakhir", health, "dilaporkan " + fmt_local(h.get('at')))}</div>
-<div class="stack">{panel("Jaringan", network)}{panel("Riwayat IP", history(("Waktu", "Dari", "Ke"), iprows, "Belum ada riwayat IP."))}{reliability_panel(inv)}
-{security_panel(c, sett)}{ticket_panel(tix)}{cpu_panel(c)}{print_panel(c)}</div>
-{panel("Inventaris", inventory, "diperbarui " + fmt_local(c['inventory_at']))}</div>
-<div class="cols">{panel("Riwayat nyala / mati", history(("Nyala", "Mati", "Durasi", "Cara mati"), "".join(srows), "Belum ada riwayat."))}
+<div class="alir">{panel("Masalah", probs, pad=True)}{panel("Kondisi terakhir", health, "dilaporkan " + fmt_local(h.get('at')))}
+{command_panel(c, cmds, why)}{panel("Jaringan", network)}{cpu_panel(c)}{panel("Pengaturan PC ini", setform, pad=True)}
+{panel("Riwayat IP", history(("Waktu", "Dari", "Ke"), iprows, "Belum ada riwayat IP."))}{security_panel(c, sett)}{ticket_panel(tix)}
+{panel("Inventaris", inventory, "diperbarui " + fmt_local(c['inventory_at']))}{reliability_panel(inv)}{print_panel(c)}</div>
+<div class="cols rata">{panel("Riwayat nyala / mati", history(("Nyala", "Mati", "Durasi", "Cara mati"), "".join(srows), "Belum ada riwayat."))}
 {panel("Kejadian", history(("Waktu", "Kejadian", "Keterangan"), evrows, "Belum ada kejadian."))}</div>"""
     return page(c["hostname"] or mac, body)
 
