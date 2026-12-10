@@ -1871,7 +1871,7 @@ main{transition:filter .2s,opacity .2s}.muat main{filter:blur(5px);opacity:.6;tr
 .pb h2{font-size:15px;margin:14px 0 6px}
 .labels{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-top:12px}
 .lbl{display:flex;gap:10px;align-items:center;padding:8px 10px;background:#fff;color:#000;border:1px dashed #888}
-.lbl svg{flex:none;width:96px;height:96px}.lbl div{display:flex;flex-direction:column;gap:1px;min-width:0;font-size:12px;line-height:1.3}.lbl b{font-size:17px}.lbl .muted{color:#444}
+.lbl svg{flex:none;width:96px;height:96px;stroke:none!important}.lbl div{display:flex;flex-direction:column;gap:1px;min-width:0;font-size:12px;line-height:1.3}.lbl b{font-size:17px}.lbl .muted{color:#444}
 @media(max-width:1500px){.x1{display:none}.hd:has(.siapa) .ver{display:none}}
 @media(max-width:1240px){.ver{display:none}.hd input{width:190px}}
 @media(max-width:900px){
@@ -3036,8 +3036,8 @@ def qr_svg(text, px=4):
     m = qr_matrix(text)
     n = len(m) + 8
     path = "".join(f"M{x + 4},{y + 4}h1v1h-1z" for y, row in enumerate(m) for x, c in enumerate(row) if c)
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" width="{n * px}" height="{n * px}" shape-rendering="crispEdges" role="img">'
-            f'<rect width="{n}" height="{n}" fill="#fff"/><path d="{path}" fill="#000"/></svg>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" width="{n * px}" height="{n * px}" shape-rendering="crispEdges" role="img" style="stroke:none;fill:none" stroke="none">'
+            f'<rect width="{n}" height="{n}" fill="#fff" stroke="none"/><path d="{path}" fill="#000" stroke="none"/></svg>')
 
 
 # =============================================================== halaman fitur tambahan
