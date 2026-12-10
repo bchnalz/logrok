@@ -9,3 +9,5 @@ agent-logrok.zip
 logrok-migrasi.tar.gz
 __pycache__/
 *.pyc
+tools/peta/tangkap/
+grid/
