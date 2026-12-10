@@ -597,7 +597,8 @@ const iso=(ox,oy)=>(a,b,z=0)=>[ox+2*a+2*b,oy+a-b-z];
 const PQ=(S,l,f,s,w=1)=>P(l.map(q=>S(...q)),f,s,w);
 /* jalan setapak dari dekat pondok pool 2, tangga rumah pohon, dek, dan pelataran Kopdes; koordinat jalur 3 */
 const JALAN3=[[[-96,472],[-40,468],[20,446],[70,410],[130,372],[200,350],[258,336]],[[20,446],[70,470],[112,484]],[[258,336],[214,290],[174,248]]];
-const DEK3=[[112,232],[150,251],[172,240],[134,221]];
+/* dek berbentuk L di depan dan kanan pondok, menghindari batang pohon; titik iso (a,b) di ketinggian dek */
+const DEK3=[[68,206],[156,250],[220,218],[208,212],[162,231],[90,195]];
 const PELATARAN3=[[130,469],[322,565],[276,588],[82,494]];
 const lewat3=(x,y)=>JALAN3.some(l=>dekatGaris(l,x,y)<9)||didalam(DEK3,x,y)||didalam(PELATARAN3,x,y)?1:0;
 const TAJUK3=[[[-22,-40],[24,-40],[20,40],[28,140],[16,240],[26,330],[14,400],[-22,410]],[[-22,505],[18,505],[26,580],[14,690],[-22,690]],
@@ -643,6 +644,7 @@ function kopdes(x,y){const A=88,Bd=44,Hd=46,Rf=16,o=4,S=iso(x-2*A,y-A),r=rng(x+y
   Q([[-o,-o,Hd-1],[A+o,-o,Hd-1],[A+o,Bd/2,Hd+Rf],[-o,Bd/2,Hd+Rf]],'#d63c2f','#5a1a14',1.2);for(let a=-o+1;a<A+o;a+=1.6)Ln([S(a,-o,Hd-1),S(a,Bd/2,Hd+Rf)],'#ad2d23',.55);for(let a=-o+.6;a<A+o;a+=6.4)Ln([S(a,-o,Hd-1),S(a,Bd/2,Hd+Rf)],'rgba(255,190,170,.25)',.5);
   Ln([S(-o,Bd/2,Hd+Rf),S(A+o,Bd/2,Hd+Rf)],'#e45a4c',1.6);Ln([S(A+o,-o,Hd-1),S(A+o,Bd/2,Hd+Rf),S(A+o,Bd+o,Hd)],'#8e261f',1.8);Ln([S(-o,-o,Hd-1),S(A+o,-o,Hd-1)],'#7a1f18',1.2)}
 /* rumah pohon: pohon tua, dek berpagar, pondok kayu beratap sirap, tangga, tangga tali, lentera. (x,y) = kaki tangga */
+const DUDUK3=[[94,209],[134,229],[196,222]];
 const LENTERA3=[[-96,-84],[-40,-96],[104,-86],[140,-92],[-82,6],[-50,22],[-18,30]];
 function rumahPohon(x,y){const D0=46,Zp=44,ox=x-258+60,oy=y-81,S=iso(ox,oy),r=rng(x*3+y),Q=(l,f,s,w)=>PQ(S,l,f,s,w),KK='#2c1a10',[tx,ty]=S(30,30);
   E(tx-10,ty+4,96,30,'rgba(10,20,15,.35)');
@@ -675,6 +677,8 @@ function rumahPohon(x,y){const D0=46,Zp=44,ox=x-258+60,oy=y-81,S=iso(ox,oy),r=rn
   Q([[19,28,z1+2],[22,28,z1+2],[22,28,z1+15],[19,28,z1+15]],'#6a5a52',KK,.8);Q([[22,28,z1+2],[22,31,z1+2],[22,31,z1+15],[22,28,z1+15]],'#54463f',KK,.8);Q([[19,28,z1+15],[22,28,z1+15],[22,31,z1+15],[19,31,z1+15]],'#2a2220',KK,.6);
   // tong kayu di belakang dek
   {const [p,q]=S(34,40,Zp);RR(p-4,q-10,8,10,2,'#8a5a33',KK,.8);R(p-4,q-7,8,1,'#4a4a48');R(p-4,q-3,8,1,'#4a4a48')}
+  // bangku tunggul tempat duduk di dek, sama dengan TEMPAT3
+  for(const [a,b] of DUDUK3){const X=x-258+a,Y=y-331+b;E(X,Y-1,7,2.6,'rgba(20,12,8,.4)');RR(X-6,Y-8,12,7,2,'#7a4a2a',KK,.8);E(X,Y-8,6,2.4,'#b08050',KK,.7);E(X,Y-8,3,1.1,null,'#7a4a2a',.5)}
   // pagar depan, celah untuk tangga dan tangga tali
   pagar([0,0],[D0,0],14,(a)=>a>20&&a<28);pagar([D0,0],[D0,D0],14,(a,b)=>b>3&&b<15);
   // tangga kayu turun ke tanah
@@ -692,7 +696,7 @@ const BARU3=[['rumahPohon',258,331],['kopdes',330,538],
  ['pohon',380,196,64,46],['pohon',30,400,58,42],['pohon',236,620,60,44],
  ...[[300,300,22,18],[110,540,20,16],[410,420,22,18],[455,540,20,16]].map(([x,y,w,h])=>['perdu',x,y,w,h]),
  ...[[180,320,12],[60,360,10],[340,360,14]].map(([x,y,w])=>['batu',x,y,w]),['tunggul',40,530,12],['lampu',92,456]].map(a=>[a[0],V3(a[1]),...a.slice(2)]);
-const TEMPAT3=[[130,231],[150,242],[156,230]].map(([x,y],i)=>T('dek','dk'+i,2,V3(x),y,'d',0,V3(x),y));
+const TEMPAT3=DUDUK3.map(([x,y],i)=>T('dek','dk'+i,2,V3(x),y,'d',0,V3(x),y));
 /* cahaya jalur 3: lentera, etalase Kopdes */
 function cahaya3(x){const [tx,ty]=iso(V3(258)-258+60,331-81)(30,30);for(const [a,b] of LENTERA3)sinarB(x,tx+a,ty+b,40,'255,190,110',.7);sinarB(x,tx-50,ty-50,60,'255,190,110',.55);for(const [a,b] of [[-73,-60],[-46,-50],[-18,-58]])sinarB(x,tx+a,ty+b,12,'255,215,140',.9);
   const S=iso(V3(330)-176,538-88);for(const a of [8,22,36,50]){const [p,q]=S(a,-4,10);sinarB(x,p,q,30,'255,225,170',.5)}{const [p,q]=S(77,-8,6);sinarB(x,p,q,34,'235,240,255',.4)}sinarB(x,V3(92),412,60,'215,155,80',.7)}
@@ -828,7 +832,7 @@ function bawah(x,t,tm,still,dekat){
   if(!still)for(const a of [176,500])for(let n=0;n<14;n++){const f=(tm*.8+n/14)%1,d=(n%2?1:-1)*(5+n%4*4)*f;x.fillStyle=n%3?'rgba(235,250,255,.85)':'rgba(160,220,245,.85)';x.fillRect(t.x+L1+a+d,t.y+402-Math.sin(f*3.1)*9+f*f*24,1.5,2)}
   APIX.forEach(([a,b],n)=>{const h=still?36:36+4*Math.sin(tm*9+n*2)+2.5*Math.sin(tm*15.7+n),w=still?0:Math.sin(tm*6.3+n)*1.2;x.drawImage(Z.nyala,t.x+a-15+w,t.y+b+2-h,30,h)})}
 /* awan lewat di depan bulan: Offline World diberi cahaya bulan tipis, awan yang hanyut melubanginya dan sinar bulan meredup saat tertutup */
-const AWAN=[[0,110,1.2],[.36,330,.95],[.7,520,1.1]],AX0=L1+740,AX1=WR+300,AV=7,AK=8,BULANX=[[L1+990,L1+1260,TX+190],[L1+1120,L1+1410,TX+380]];
+const AWAN=[[0,110,1.2],[.36,330,.95],[.7,520,1.1]],AX0=L1+740,AX1=WR+300,AV=18,AK=8,BULANX=[[L1+990,L1+1260,TX+190],[L1+1120,L1+1410,TX+380]];
 function awanSprite(){const w=260,h=150,s=kanvas(w,h),x=s.getContext('2d');let r=11;const rnd=()=>(r=(r*9301+49297)%233280)/233280;
   for(let i=0;i<34;i++){const u=rnd()*6.283,d=Math.sqrt(rnd()),a=w/2+Math.cos(u)*d*w*.34,b=h/2+Math.sin(u)*d*h*.26,q=h*(.2+rnd()*.2),g=x.createRadialGradient(a,b,0,a,b,q);g.addColorStop(0,'rgba(0,0,0,.3)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(a-q,b-q,q*2,q*2)}return s}
 const awanDi=(tm,still)=>AWAN.map(([f,y,k],i)=>{const L=AX1-AX0+600,v=AV*(.85+i*.13);return [AX0-300+((still?0:tm*v)+f*L)%L,y+Math.sin(tm*.03+i*2)*16,k]});
@@ -836,13 +840,19 @@ let BL=null;function bulanTipis(tm,still){const w=Math.ceil((WR-AX0)/AK),h=H/AK;
   x.globalCompositeOperation='source-over';const g=x.createLinearGradient(0,0,200/AK,0);g.addColorStop(0,'rgba(26,35,58,0)');g.addColorStop(1,'rgba(26,35,58,1)');x.fillStyle=g;x.clearRect(0,0,w,h);x.fillRect(0,0,w,h);
   x.globalCompositeOperation='destination-out';for(const [a,b,k] of A)x.drawImage(Z.awan,(a-AX0-260*k)/AK,(b-150*k)/AK,520*k/AK,300*k/AK);
   return [BL,BULANX.map(l=>l.reduce((m,bx)=>m+Math.max(...A.map(([a,b,k])=>Math.exp(-(((a-bx)/(230*k))**2)))),0)/l.length)]}
+/* awan siang: bayangannya hanyut pelan di Online World, dan sinar matahari meredup saat awan lewat di pangkalnya. Memudar sebelum sungai */
+const AWANS=[[0,150,1.35],[.55,470,1.15]],SX0=-L0-500,SX1=AX0+200,SINARX=[L1+190,L1+330];
+let AWB=null;const awanSiang=(tm,still)=>AWANS.map(([f,y,k],i)=>{const L=SX1-SX0,v=AV*(.8+i*.15);return [SX0+((still?0:tm*v)+f*L)%L,y+Math.sin(tm*.04+i*3)*14,k]});
 /* di atas orang: malam, sinar, kabut, kunang-kunang, kupu-kupu, burung terbang */
 function atas(x,t,tm,still,dekat,s){const q=(a,k,m)=>{x.globalAlpha=Math.max(0,m);x.drawImage(a,t.x-L0,t.y,WR+L0,H)},w=(a,b)=>still?b:b+a;
   kusen(x,t);
+  const S1=awanSiang(tm,still),redup=SINARX.map(bx=>Math.max(...S1.map(([a,b,k])=>Math.exp(-(((a-bx)/(230*k))**2)))));
+  if(!AWB){AWB=kanvas(260,150);const g=AWB.getContext('2d');g.drawImage(Z.awan,0,0);g.globalCompositeOperation='source-in';g.fillStyle='rgb(28,38,74)';g.fillRect(0,0,260,150)}
+  for(const [a,b,k] of S1){const m=.48*Math.max(0,Math.min(1,(AX0-80-a)/320));if(m>0){x.globalAlpha=m;x.drawImage(AWB,t.x+a-260*k,t.y+b-150*k,520*k,300*k)}}x.globalAlpha=1;
   if(dekat)APIX.forEach(([a,b],n)=>{for(let i=0;i<6;i++){const f=still?i/6:(tm*.13+i/6+n*.17)%1,r=(5+f*9)*2;x.globalAlpha=Math.sin(f*3.14)*.3;x.drawImage(Z.asap,t.x+a+Math.sin(f*5+n+i)*5*f+f*9-r/2,t.y+b-24-f*46-r/2,r,r)}});
   x.globalCompositeOperation='lighter';const [bl,tutup]=bulanTipis(tm,still);x.globalAlpha=1;x.imageSmoothingEnabled=true;x.drawImage(bl,t.x+AX0,t.y,WR-AX0,H);
   q(Z.jendela,0,w(Math.sin(tm*.31)*.14,.82));
-  if(dekat){Z.siang.forEach((a,i)=>q(a,0,w(Math.sin(tm*.23+i*2.4)*.32,.66)));Z.bulan.forEach((a,i)=>q(a,0,(1-.85*Math.min(1,tutup[i]))*w(Math.sin(tm*.17+i*2.1)*.12,.75)));
+  if(dekat){Z.siang.forEach((a,i)=>q(a,0,(1-.7*redup[i])*w(Math.sin(tm*.23+i*2.4)*.32,.66)));Z.bulan.forEach((a,i)=>q(a,0,(1-.85*Math.min(1,tutup[i]))*w(Math.sin(tm*.17+i*2.1)*.12,.75)));
     for(let n=0;n<7;n++){x.globalAlpha=w(Math.sin(tm*.2+n*1.7)*.16,.4);x.drawImage(Z.kabut,t.x+L1+800+(n*173)%(430+L2)+Math.sin(tm*.06+n*2)*46,t.y+50+n*78+Math.sin(tm*.09+n)*8)}
     /* debu halus di dalam cahaya jendela */
     for(let n=0;n<26;n++){const R0=RUANG[n%3].map((v,i)=>i?v:v+L1),a=(n*37.7+tm*(1.1+n%3*.4))%R0[2],b=(n*23.3+tm*(.9+n%4*.35))%R0[3],k=Math.sin(tm*.8+n*2.1)*.5+.5;x.globalAlpha=k*.75*Math.min(1,(R0[3]-b)/30,a/9,(R0[2]-a)/9);x.fillStyle='#ffe9b8';x.fillRect(t.x+R0[0]+a,t.y+R0[1]+b,1.1,1.1)}
@@ -852,8 +862,8 @@ function atas(x,t,tm,still,dekat,s){const q=(a,k,m)=>{x.globalAlpha=Math.max(0,m
   x.globalCompositeOperation='source-over';x.globalAlpha=1;if(dekat){kupu(x,t,tm,s);gambarBurung(x,t,tm,s,true)}}
 /* papan nama kayu di atas sungai, berdiri di kedua tepinya; titik (0,0) gambar ada di peta (PAPAN.x, PAPAN.y) */
 const PAPAN={x:610,y:-2,w:272,h:114};
-function papan(huruf){const s=kanvas(PAPAN.w*3,PAPAN.h*3),r=rng(41),K='#24140d',T=136;c=s.getContext('2d');c.scale(3,3);
-  for(const x of [42,230]){E(x+2,108,11,3.4,'rgba(14,24,24,.45)');B(x-5,2,10,106,'#6a4127',K,1.4);R(x-5,2,3,106,'#94623b');R(x+3,2,2,106,'#4a2b1a');for(let i=0;i<9;i++)R(x-4+r()*6,76+r()*28,1,4+r()*5,'#4a2b1a');P([[x-7,4],[x,-1],[x+7,4]],'#a87245',K,1.2);for(let i=0;i<5;i++)Ln([[x-9+i*4,109],[x-10+i*4.6,104-r()*4]],'#4f8a3c',1.3)}
+function papan(huruf,tanpaTiang){const s=kanvas(PAPAN.w*3,PAPAN.h*3),r=rng(41),K='#24140d',T=136;c=s.getContext('2d');c.scale(3,3);
+  if(!tanpaTiang)for(const x of [42,230]){E(x+2,108,11,3.4,'rgba(14,24,24,.45)');B(x-5,2,10,106,'#6a4127',K,1.4);R(x-5,2,3,106,'#94623b');R(x+3,2,2,106,'#4a2b1a');for(let i=0;i<9;i++)R(x-4+r()*6,76+r()*28,1,4+r()*5,'#4a2b1a');P([[x-7,4],[x,-1],[x+7,4]],'#a87245',K,1.2);for(let i=0;i<5;i++)Ln([[x-9+i*4,109],[x-10+i*4.6,104-r()*4]],'#4f8a3c',1.3)}
   // tiga bilah papan, ujungnya tidak rata
   for(const [y,h,a,b,k] of [[9,23,13,260,'#99653a'],[32,23,9,263,'#8d5b33'],[55,22,14,258,'#94613a']]){const p=[[a,y+1],[a+90,y],[b-60,y+.8],[b,y],[b+2.5,y+h*.35],[b-2,y+h*.6],[b+1,y+h],[T,y+h-.6],[a+1,y+h],[a-2.5,y+h*.6],[a+2,y+h*.4]];P(p.map(q=>[q[0]+1.5,q[1]+3]),'rgba(16,10,16,.4)');P(p,k,K,1.8);
     clip(()=>path(p),()=>{R(a-4,y,b-a+9,2,'#c08a55');R(a-4,y+h-2.6,b-a+9,3,'#633d23');for(let i=0;i<34;i++){const X=a+r()*(b-a),Y=y+3+r()*(h-7),l=10+r()*34;Ln([[X,Y],[X+l*.5,Y+r()-.5],[X+l,Y]],pick(r,['#7d4f2c','#ab7646','#744727']),.7)}for(let i=0;i<2;i++){const X=a+26+r()*(b-a-50),Y=y+h/2;E(X,Y,4.2,2.4,null,'#744727',.8);E(X,Y,1.8,1,'#65401f')}})}

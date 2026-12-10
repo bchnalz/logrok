@@ -1,0 +1,22 @@
+{
+  "name": "LOG-ROK · LOG Rekam Operasional Komputer",
+  "short_name": "LOG-ROK",
+  "description": "Pantau nyala-mati, masalah, dan inventaris PC.",
+  "lang": "id",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#10141f",
+  "theme_color": "#10141f",
+  "icons": [
+    {"src": "/ikon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/ikon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/ikon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Nyala / Mati", "url": "/nyala"},
+    {"name": "PC Bermasalah", "url": "/masalah"},
+    {"name": "Tiket", "url": "/tiket"}
+  ]
+}

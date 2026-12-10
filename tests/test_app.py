@@ -383,7 +383,7 @@ class Login(unittest.TestCase):
         self.assertEqual(self.get("/api/peta", "a=b; " + ck)[0], 200)
         self.assertEqual(self.get("/login", ck)[1]["Location"], "/")
         exp, rem, sig = ck.split("=", 1)[1].split(".")
-        for forged in (f"{int(exp) + 999}.{rem}.{sig}", f"{exp}.{rem}.{sig[:-1]}0", "", "x.y.z"):
+        for forged in (f"{int(exp) + 999}.{rem}.{sig}", f"{exp}.{rem}.{sig[:-1]}{'1' if sig[-1] == '0' else '0'}", "", "x.y.z"):
             self.assertEqual(self.get("/log", "logrok_sesi=" + forged)[0], 303)
         self.assertFalse(L.valid_session(L.make_session(False, now=1000), now=1000 + L.SESSION_SHORT + 1))
         L.ADMIN_PASS = "password-baru"          # ganti password: sesi lama tidak berlaku
@@ -402,6 +402,69 @@ class Login(unittest.TestCase):
         L.ADMIN_PASS = ""
         self.assertEqual(self.get("/login")[1]["Location"], "/")
         self.assertEqual(self.get("/log")[0], 200)
+
+    def form(self, path, form, cookie):
+        from urllib.parse import urlencode
+        body = urlencode(form).encode()
+        out = {}
+        e = {"REQUEST_METHOD": "POST", "PATH_INFO": path, "QUERY_STRING": "", "CONTENT_LENGTH": str(len(body)), "wsgi.input": io.BytesIO(body),
+             "HTTP_COOKIE": cookie, "HTTP_HOST": "srv:8080", "REMOTE_ADDR": "10.0.0.7"}
+        data = b"".join(L.app(e, lambda st, h: out.update(st=int(st.split()[0]), h=dict(h))))
+        return out["st"], out["h"], data.decode()
+
+    def test_user_accounts(self):
+        admin = self.post({"sandi": "rahasia-uji"})[1]["Set-Cookie"].split(";")[0]
+        st, _, body = self.form("/pengguna", {"kunci": L.CSRF, "aksi": "tambah", "pengguna": "budi", "nama": "Budi Santoso",
+                                              "peran": "petugas", "sandi": "rahasia123", "sandi2": "rahasia123"}, admin)
+        self.assertEqual(st, 200)
+        self.assertIn("Akun budi dibuat", body)
+        self.assertEqual(self.form("/pengguna", {"kunci": L.CSRF, "aksi": "tambah", "pengguna": "admin", "nama": "X",
+                                                 "sandi": "rahasia123", "sandi2": "rahasia123"}, admin)[0], 400)
+        self.assertEqual(self.post({"pengguna": "budi", "sandi": "salahsalah"})[0], 401)
+        st, h, _ = self.post({"pengguna": "Budi", "sandi": "rahasia123"})
+        self.assertEqual(st, 303)
+        ck = h["Set-Cookie"].split(";")[0]
+        self.assertEqual(self.get("/log", ck)[0], 200)
+        self.assertIn(b"Budi Santoso", self.get("/tindakan", ck)[2])
+        self.assertIn(b'name="petugas" value="Budi Santoso" readonly', self.get("/tindakan", ck)[2])
+        self.assertEqual(self.get("/pengguna", ck)[0], 403)          # petugas biasa tidak boleh mengatur akun
+        # nama petugas diambil dari akun, bukan dari isian formulir
+        st, _, _ = self.form("/tindakan", {"kunci": L.CSRF, "petugas": "Orang Lain", "jenis": L.ACTION_KINDS[0], "uraian": "ganti mouse"}, ck)
+        self.assertEqual(st, 303)
+        with L.db() as c:
+            self.assertEqual(c.execute("SELECT officer FROM actions ORDER BY id DESC").fetchone()["officer"], "Budi Santoso")
+            acts = [r["act"] for r in c.execute("SELECT act FROM user_log WHERE username='budi' ORDER BY id").fetchall()]
+            self.assertEqual(acts, ["gagal masuk", "masuk", "catat tindakan"])
+            self.assertFalse(any("rahasia123" in (r["detail"] or "") for r in c.execute("SELECT detail FROM user_log").fetchall()))
+        # nonaktif atau ganti password: sesi lama langsung tidak berlaku
+        self.form("/pengguna", {"kunci": L.CSRF, "aksi": "status", "pengguna": "budi"}, admin)
+        self.assertEqual(self.get("/log", ck)[0], 303)
+        self.assertEqual(self.post({"pengguna": "budi", "sandi": "rahasia123"})[0], 401)
+        self.form("/pengguna", {"kunci": L.CSRF, "aksi": "status", "pengguna": "budi"}, admin)
+        ck = self.post({"pengguna": "budi", "sandi": "rahasia123"})[1]["Set-Cookie"].split(";")[0]
+        self.form("/pengguna", {"kunci": L.CSRF, "aksi": "sandi", "pengguna": "budi", "sandi": "baru-12345", "sandi2": "baru-12345"}, admin)
+        self.assertEqual(self.get("/log", ck)[0], 303)
+        self.assertEqual(self.get("/pengguna?u=budi", admin)[0], 200)
+
+    def test_post_from_other_site_rejected(self):
+        admin = self.post({"sandi": "rahasia-uji"})[1]["Set-Cookie"].split(";")[0]
+        body = b"mac=x&role=biasa"
+        out = {}
+        e = {"REQUEST_METHOD": "POST", "PATH_INFO": "/role", "QUERY_STRING": "", "CONTENT_LENGTH": str(len(body)), "wsgi.input": io.BytesIO(body),
+             "HTTP_COOKIE": admin, "HTTP_HOST": "srv:8080", "HTTP_ORIGIN": "http://evil.example"}
+        b"".join(L.app(e, lambda st, h: out.update(st=int(st.split()[0]))))
+        self.assertEqual(out["st"], 403)
+
+    def test_static_etag_and_gzip(self):
+        st, h, _ = self.get("/peta.js")
+        self.assertEqual(st, 200)
+        out = {}
+        e = {"REQUEST_METHOD": "GET", "PATH_INFO": "/peta.js", "QUERY_STRING": "", "CONTENT_LENGTH": "0", "wsgi.input": io.BytesIO(b""),
+             "HTTP_IF_NONE_MATCH": h["ETag"], "HTTP_ACCEPT_ENCODING": "gzip"}
+        data = b"".join(L.app(e, lambda st, hh: out.update(st=int(st.split()[0]))))
+        self.assertEqual((out["st"], data), (304, b""))
+        for path in ("/manifest.webmanifest", "/sw.js", "/ikon-192.png"):
+            self.assertEqual(self.get(path)[0], 200)
 
 M = "AA-BB-CC-00-00-01"
 
@@ -497,7 +560,7 @@ class Commands(unittest.TestCase):
         self.make(kind="pesan")
         self.refused("Masih ada perintah", kind="pesan")
         L.update_settings({"mac": [M], "role": ["belum"]})
-        self.refused("PC sedang mati", minute=60)
+        self.refused("PC sedang offline", minute=60)
         self.hb(61, ver="1.0")
         self.refused("versi lama", minute=62)
         L.ADMIN_PASS = ""

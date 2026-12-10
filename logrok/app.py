@@ -17,6 +17,7 @@ Pengaturan lewat environment variable (semua opsional kecuali TOKEN):
 """
 import base64
 import csv
+import gzip
 import hashlib
 import hmac
 import html
@@ -29,6 +30,7 @@ import sqlite3
 import sys
 import threading
 import time
+import traceback
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, quote
 
@@ -241,7 +243,27 @@ CREATE TABLE IF NOT EXISTS print_jobs (
     color    INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_print_ts ON print_jobs(ts);
-CREATE INDEX IF NOT EXISTS ix_print_mac ON print_jobs(mac, ts)
+CREATE INDEX IF NOT EXISTS ix_print_mac ON print_jobs(mac, ts);
+CREATE TABLE IF NOT EXISTS users (
+    id       {ID},
+    username TEXT NOT NULL UNIQUE,
+    name     TEXT NOT NULL,
+    role     TEXT NOT NULL DEFAULT 'petugas',
+    pw       TEXT NOT NULL,
+    active   INTEGER NOT NULL DEFAULT 1,
+    created  TEXT,
+    updated  TEXT
+);
+CREATE TABLE IF NOT EXISTS user_log (
+    id       {ID},
+    ts       TEXT NOT NULL,
+    username TEXT NOT NULL,
+    act      TEXT NOT NULL,
+    detail   TEXT DEFAULT '',
+    ip       TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_ulog_ts ON user_log(ts);
+CREATE INDEX IF NOT EXISTS ix_ulog_user ON user_log(username, ts)
 """
 # Kolom yang ditambahkan setelah versi pertama: (tabel, kolom, tipe)
 COLUMNS = [("commands", "args", "TEXT"), ("computers", "extra", "TEXT")]
@@ -643,6 +665,7 @@ APP_GROUPS = {
 # Pengaturan petugas (server_state "set_..."): nama -> (label, nilai awal)
 SETTINGS = {
     "ping": ("Alamat yang dipantau", ""),
+    "inet": ("Alamat cek internet", ""),
     "usb": ("Blokir flashdisk", "tidak"),
     "usb_beritahu": ("Beritahu flashdisk baru", "1"),
     "terlarang": ("Aplikasi terlarang (lama)", OLD_BANNED),   # daftar tunggal sebelum ada kelompok; dipakai sekali untuk mengisi "Lainnya"
@@ -681,6 +704,12 @@ def ping_targets(s):
     return out[:5]
 
 
+def inet_target(s):
+    """Alamat yang di-ping untuk menandai PC terhubung ke internet (mis. 8.8.8.8), atau ""."""
+    t = (s.get("inet") or "").strip()
+    return t if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.\-]{0,62}", t) else ""
+
+
 def room(hostname):
     """Ruangan ditebak dari nama PC: FARMASI-037 -> FARMASI, IT-TRAINER-0932 -> IT-TRAINER."""
     h = str(hostname or "").upper().strip()
@@ -699,7 +728,10 @@ def agent_cfg(c, mac):
     s = settings(c)
     comp = c.execute("SELECT * FROM computers WHERE mac=?", (mac,)).fetchone()
     idn = identity(c)
-    return {"ping": ping_targets(s), "usb_block": bool(comp) and usb_blocked(s, comp), "lapor": s["lapor"] == "1",
+    pings = ping_targets(s)
+    if inet_target(s) and inet_target(s) not in pings:
+        pings.append(inet_target(s))
+    return {"ping": pings, "usb_block": bool(comp) and usb_blocked(s, comp), "lapor": s["lapor"] == "1",
             "org": idn["org"], "unit": idn["unit"]}
 
 
@@ -1134,7 +1166,7 @@ def check_args(c, comp, kind, a):
 
 def create_command(mac, kind, officer, message="", minutes=0, confirmed=False, now=None, args=None):
     now = now or now_utc()
-    officer = " ".join(str(officer or "").split())[:60]
+    officer = officer_name(officer)
     message = " ".join(str(message or "").split())[:300]
     if not ADMIN_PASS:
         raise CommandError("Fitur ini hanya aktif bila password dashboard (LOGROK_ADMIN_PASS) sudah diisi.")
@@ -1201,7 +1233,7 @@ def command_block(c, comp, kind):
     if kind in CMD_NEW and ver(comp["agent_version"]) < NEW_AGENT:
         return f"Perlu agent {'.'.join(map(str, NEW_AGENT))}. Kirim update dari halaman Agent."
     if not c.execute("SELECT 1 FROM sessions WHERE mac=? AND end_ts IS NULL", (comp["mac"],)).fetchone():
-        return "PC sedang mati."
+        return "PC sedang offline."
     if c.execute("SELECT 1 FROM commands WHERE mac=? AND " + _ACTIVE_SQL, (comp["mac"],)).fetchone():
         return "Masih ada perintah yang berjalan untuk PC ini."
     if kind in CMD_COUNTDOWN and comp["role"] == "pelayanan":
@@ -1689,8 +1721,6 @@ img.f{image-rendering:pixelated;display:block;flex:none}
 .brand{display:flex;align-items:center;gap:9px;color:var(--ink);font-weight:800;font-size:17px;white-space:nowrap}.brand:hover{text-decoration:none}
 .menu{display:flex;gap:2px;align-items:center;flex:1 1 auto}
 .menu a{flex:none;display:inline-flex;align-items:center;height:34px;color:var(--soft);font-weight:600;padding:0 12px 1px;white-space:nowrap;clip-path:var(--px)}
-.menu a:hover{background:var(--pan2);color:var(--ink);text-decoration:none}.menu a.act{background:var(--pan3);color:var(--ink);box-shadow:var(--tekan);padding:2px 12px 0}
-.menu a:focus-visible,.seg a:focus-visible,.btn:focus-visible,button:focus-visible{outline:0;background:var(--sun);color:#201708}
 .ver{color:var(--soft);font-size:13px;white-space:nowrap}
 .hd input{width:250px;height:36px;padding:0 12px;background:var(--pan2)}.hd input:focus{background:var(--sudut),#05070d}
 
@@ -1723,16 +1753,35 @@ th a.srt{color:inherit}th a.srt:hover{color:var(--ink);text-decoration:none}th a
 .bar.foot{color:var(--soft);font-size:13px;padding:6px 12px;border-top:2px solid var(--line)}
 .seg{display:flex;flex-wrap:wrap;gap:3px}
 .seg a,.btn,button{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-weight:600;height:30px;padding:0 11px 2px;border:0;background:var(--pan2);color:var(--ink);cursor:pointer;white-space:nowrap;clip-path:var(--px)}
-.seg a{color:var(--soft)}.seg a:hover,.btn:hover,button:hover{background:var(--edge);color:var(--ink);text-decoration:none}
-.seg a.act{background:var(--sun);color:#201708;box-shadow:var(--tekan);padding:2px 11px 0}
+.seg a:hover,.btn:hover{text-decoration:none}
+
 .foot .seg a{height:24px;padding:0 8px 2px}.foot .seg a.act{padding:2px 8px 0}
 .btn,button{background:var(--pan3);font-weight:700}
 /* tombol timbul; saat ditekan tepinya terbalik dan tulisan turun 2px. Ukurannya tetap, jadi tata letak tidak bergeser */
 .seg a,.btn,button,input[type=file]::file-selector-button{box-shadow:var(--naik);transition:box-shadow 40ms,padding 40ms}
-.seg a:active,.btn:active,button:active:not(:disabled),input[type=file]:active::file-selector-button{box-shadow:var(--tekan);padding-top:2px;padding-bottom:0}
-.menu a:active{box-shadow:var(--tekan);padding:2px 12px 0}
-button.go{background:var(--gold);color:#201708}button.go:hover{background:var(--sun);color:#201708}
-button.red{background:#b3222e;color:#fff}button.red:hover{background:#cf2f3b}
+/* tombol bergaya lencana piksel: garis luar gelap mengikuti sudut piksel, separuh atas lebih terang, garis kilap dan titik-titik di atas,
+   pita gelap di bawah. Diarahkan: sedikit lebih terang. Ditekan: pita bawah hilang, tepi atas gelap, tulisan turun 2px */
+:root{--tk:#14121c}
+.seg a,.btn,button,.x,input[type=file]::file-selector-button{--tb:#3b4762;--tt:#fff;background-color:var(--tb);color:var(--tt);text-shadow:0 2px 0 rgb(0 0 0/.35);
+ background-image:linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),
+ linear-gradient(rgb(255 255 255/.4) 0 0),repeating-linear-gradient(90deg,rgb(255 255 255/.45) 0 2px,transparent 2px 4px),
+ linear-gradient(rgb(255 255 255/.13) 0 50%,transparent 50% calc(100% - 6px),rgb(0 0 0/.24) calc(100% - 6px));
+ background-size:2px 2px,2px 2px,2px 2px,2px 2px,min(46%,90px) 2px,14px 2px,100% 100%;
+ background-position:left 2px top 2px,right 2px top 2px,left 2px bottom 2px,right 2px bottom 2px,left 6px top 4px,right 10px top 4px,0 0;
+ background-repeat:no-repeat;box-shadow:inset 0 0 0 2px var(--tk);transition:filter 60ms,padding 40ms}
+.seg a:hover,.btn:hover,button:hover,.x:hover,input[type=file]:hover::file-selector-button{background-color:var(--tb);color:var(--tt);filter:brightness(1.13) saturate(1.05)}
+.seg a:active,.btn:active:not(:disabled),button:active:not(:disabled),.x:active,input[type=file]:active::file-selector-button{
+ background-image:linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),
+ linear-gradient(transparent 0 0),linear-gradient(transparent 0 0),linear-gradient(rgb(0 0 0/.3) 0 4px,rgb(0 0 0/.08) 4px);
+ box-shadow:inset 0 0 0 2px var(--tk);filter:brightness(.92);padding-top:2px;padding-bottom:0}
+.seg a{--tb:#2f3a52;--tt:var(--soft)}
+.seg a.act,button.go{--tb:#f2b51e;--tt:#2a1c04;text-shadow:0 1px 0 rgb(255 255 255/.35)}
+button.go:hover{background-color:var(--tb);color:var(--tt)}
+button.red{--tb:#d8392b;--tt:#fff}button.red:hover{background-color:var(--tb)}
+button.grn,.btn.grn{--tb:#3aa53a}button.biru,.btn.biru{--tb:#1f8fc8}
+.seg a.act{padding:2px 11px 0;background-image:linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(transparent 0 0),linear-gradient(transparent 0 0),linear-gradient(rgb(0 0 0/.22) 0 4px,transparent 4px)}
+.seg a:focus-visible,.btn:focus-visible,button:focus-visible,.x:focus-visible{outline:2px solid var(--sun);outline-offset:2px;--tb:#4a5a80}
+button:disabled,.btn:disabled{filter:grayscale(.6) brightness(.8)}
 select,input,textarea{font:inherit;height:30px;padding:0 9px;border:0;border-radius:0;background:var(--pan3);color:var(--ink);clip-path:var(--px);box-shadow:var(--cekung)}
 input,textarea{background:var(--bg)}
 /* bingkai fokus mengikuti sudut berundak: titik di tiap sudut menutup celahnya */
@@ -1759,7 +1808,11 @@ td.wrap{white-space:normal;min-width:220px}
 .rf{display:flex;gap:4px}.rf select{width:156px}.rf input{width:104px}.rf button{padding:0 9px}.rf>*{height:28px}
 
 .st{display:inline-flex;align-items:center;gap:8px;font-weight:600}
-.st i{width:8px;height:8px;background:#7d8aa8;flex:none}.st.on i{background:#4fce6c}.st.on{color:var(--grn)}.st.off{color:var(--soft)}
+.st i{width:8px;height:8px;background:#7d8aa8;flex:none}.st.on i{background:#4fce6c;box-shadow:0 0 5px #4fce6c;animation:led 2.6s steps(1,end) infinite}
+tr:nth-child(3n+1) .st.on i{animation-duration:2.1s}tr:nth-child(3n+2) .st.on i{animation-duration:3.3s;animation-delay:-.7s}
+/* lampu online berkedip seperti LED aktivitas switch: sebagian besar menyala, sesekali padam sekejap */
+@keyframes led{0%{opacity:1}8%{opacity:.25}11%{opacity:1}46%{opacity:.3}48%{opacity:1}52%{opacity:.35}55%{opacity:1}83%{opacity:.25}85%{opacity:1}}
+.diam .st.on i{animation:none}.st.on{color:var(--grn)}.st.off{color:var(--soft)}
 .tag{display:inline-block;padding:0 7px;font-size:14px;font-weight:600;line-height:21px;white-space:nowrap}
 .tag+.tag{margin-left:4px}a.tag:hover{text-decoration:none;filter:brightness(1.2)}
 .s1{color:#ffc0b5;background:#5a1f29}.s2{color:#ffdc94;background:#4b3714}.s3{color:#d5dcec;background:var(--pan3)}.ok{color:#a9efe6;background:#17494a}.inf{color:#b9d8ff;background:#213f68}
@@ -1777,7 +1830,7 @@ td.wrap{white-space:normal;min-width:220px}
 .rel td{white-space:normal;overflow-wrap:anywhere;height:auto;padding-top:5px;padding-bottom:5px}.rel .muted{font-weight:400}.rel th:last-child{text-align:right}
 .ckb input{width:18px;height:18px;padding:0;margin:0;vertical-align:middle;accent-color:var(--sun)}button:disabled{opacity:.45;cursor:not-allowed}.list>form.in{margin:0}.sp.acts{display:flex;flex-wrap:wrap;gap:6px}
 .idn{grid-template-columns:110px minmax(0,1fr)}.idn div{align-items:center}.idn img{background:#fff;padding:4px;object-fit:contain}.idn input[type=file]{height:auto;padding:5px;max-width:100%}
-.out{margin:0}.out button{height:30px;padding:0 10px 2px}
+.out{margin:0}.out button{height:30px;padding:0 10px 2px}.siapa{flex:none;color:var(--soft);font-weight:600;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}
 .kredit{margin:4px auto 0;color:var(--soft);font-size:12.5px;text-align:center;opacity:.85}
 .hist{max-height:320px;overflow:auto;scrollbar-color:var(--edge) transparent}
 .prob{display:grid;grid-template-columns:auto 1fr;gap:5px 10px;align-items:baseline;margin:0}
@@ -1794,7 +1847,7 @@ td.wrap{white-space:normal;min-width:220px}
 .sisip .hd{display:none}.sisip body{background:none}
 /* perpindahan halaman menyambung: kepala tetap, panel berubah ukuran, wajah PC ikut pindah, isi menajam dari buram */
 @view-transition{navigation:auto}
-.hd{view-transition-name:kepala}.menu a.act{view-transition-name:pil}.sum,.head{view-transition-name:pita}.list,.cmd,.head+.cols{view-transition-name:panel}
+.hd{view-transition-name:kepala}.sum,.head{view-transition-name:pita}.list,.cmd,.head+.cols{view-transition-name:panel}
 ::view-transition-group(*){animation-duration:.34s;animation-timing-function:cubic-bezier(.3,.9,.3,1)}
 ::view-transition-old(panel),::view-transition-new(panel),::view-transition-old(pita),::view-transition-new(pita){height:100%;width:100%;object-fit:none;object-position:top left;overflow:clip}
 ::view-transition-old(panel),::view-transition-old(pita){animation:pergi .18s ease-in both}
@@ -1816,15 +1869,37 @@ main{transition:filter .2s,opacity .2s}.muat main{filter:blur(5px);opacity:.6;tr
 .labels{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-top:12px}
 .lbl{display:flex;gap:10px;align-items:center;padding:8px 10px;background:#fff;color:#000;border:1px dashed #888}
 .lbl svg{flex:none;width:96px;height:96px}.lbl div{display:flex;flex-direction:column;gap:1px;min-width:0;font-size:12px;line-height:1.3}.lbl b{font-size:17px}.lbl .muted{color:#444}
-@media(max-width:1500px){.x1{display:none}}
+@media(max-width:1500px){.x1{display:none}.hd:has(.siapa) .ver{display:none}}
 @media(max-width:1240px){.ver{display:none}.hd input{width:190px}}
 @media(max-width:900px){
 html,body{height:auto}body{display:block;background-attachment:fixed}
-.hd{flex-wrap:wrap;padding:8px 12px 4px}.hd form{flex:1 1 170px}.hd input{width:100%;height:44px;font-size:16px}.menu{order:2;flex:1 0 100%;overflow-x:auto;scrollbar-width:none}.menu a{height:44px;padding:0 10px 1px}.menu a.act,.menu a:active{padding:2px 10px 0}
+.hd{flex-wrap:wrap;padding:8px 12px 4px}.hd form{flex:1 1 170px}.hd input{width:100%;height:44px;font-size:16px}.menu{order:2;flex:1 0 100%;overflow-x:auto;scrollbar-width:none}
 main{overflow:visible}.list>.in{display:block}.scroll{overflow-x:auto}.seg a,.btn,button,select,input,.rf>*,input[type=file]::file-selector-button{height:40px}input[type=file]{height:auto}
 }
 @media print{:root{color-scheme:light;--pan:#fff;--pan2:#eee;--pan3:#eee;--bg:#fff;--edge:#999;--gold:#999;--ink:#000;--soft:#333;--line:#ccc;--redtx:#a00;--grn:#060}
 .hd,.seg,.rf,.btn,.noprint,.kredit{display:none}.labels{grid-template-columns:repeat(3,1fr);gap:4mm;margin:0}.lbl{break-inside:avoid}.lap .why{display:block}body,main,.list>.in{display:block;background:none}.panel,.panel>.in{clip-path:none}.scroll,.hist{overflow:visible;max-height:none}.tag{color:#000;background:#eee}}
+/* semua lipatan (details) terbuka dan tertutup dengan animasi tinggi */
+:root{interpolate-size:allow-keywords}
+details::details-content{block-size:0;overflow:clip;opacity:0;transition:block-size .32s cubic-bezier(.3,.9,.3,1),opacity .22s,content-visibility .32s allow-discrete}
+details[open]::details-content{block-size:auto;opacity:1}
+.diam details::details-content{transition:none}
+/* tombol menu utama bergaya lencana piksel (menggantikan pil yang bergeser) */
+.menu{gap:4px}
+.menu a{--tb:#2f3a52;--tt:var(--soft);height:32px;padding:0 12px 2px;background-color:var(--tb);color:var(--tt);text-shadow:0 2px 0 rgb(0 0 0/.35);text-decoration:none;
+ background-image:linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),
+ linear-gradient(rgb(255 255 255/.4) 0 0),repeating-linear-gradient(90deg,rgb(255 255 255/.45) 0 2px,transparent 2px 4px),
+ linear-gradient(rgb(255 255 255/.13) 0 50%,transparent 50% calc(100% - 6px),rgb(0 0 0/.24) calc(100% - 6px));
+ background-size:2px 2px,2px 2px,2px 2px,2px 2px,min(46%,90px) 2px,14px 2px,100% 100%;
+ background-position:left 2px top 2px,right 2px top 2px,left 2px bottom 2px,right 2px bottom 2px,left 6px top 4px,right 10px top 4px,0 0;
+ background-repeat:no-repeat;box-shadow:inset 0 0 0 2px var(--tk);transition:filter 60ms,padding 40ms}
+.menu a:hover{background-color:var(--tb);color:#fff;filter:brightness(1.15) saturate(1.05);text-decoration:none}
+.menu a.act{--tb:#f2b51e;--tt:#2a1c04;text-shadow:0 1px 0 rgb(255 255 255/.35)}.menu a.act:hover{color:var(--tt)}
+.menu a:active{background-image:linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),linear-gradient(var(--tk) 0 0),
+ linear-gradient(transparent 0 0),linear-gradient(transparent 0 0),linear-gradient(rgb(0 0 0/.3) 0 4px,rgb(0 0 0/.08) 4px);
+ box-shadow:inset 0 0 0 2px var(--tk);filter:brightness(.92);padding:2px 12px 0}
+.menu a:focus-visible{outline:2px solid var(--sun);outline-offset:2px;background-color:var(--tb);color:var(--tt)}
+@media(max-width:900px){.menu{gap:4px}.menu a{height:40px;padding:0 10px 2px}.menu a:active{padding:2px 10px 0}}
+
 """
 
 # Muat ulang tiap 2 menit, tetapi tidak saat pengguna sedang mengisi formulir. Posisi gulir dipertahankan.
@@ -1858,6 +1933,7 @@ if(!dirty&&!document.querySelector('.cmd')&&!(a&&/^(INPUT|SELECT|TEXTAREA)$/.tes
 
 ICONS = {
     "down": '<path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 13.5h11"/>',
+    "left": '<path d="M10 3 5 8l5 5"/>',
 }
 
 
@@ -1880,14 +1956,45 @@ def e(x):
     return html.escape(str(x if x is not None else ""))
 
 
+# aplikasi bisa dipasang di HP (PWA): manifest, ikon, dan service worker. Service worker hanya jalan di HTTPS atau localhost.
+PWA_HEAD = ('<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#10141f"><link rel="icon" href="/ikon-192.png"><link rel="apple-touch-icon" href="/ikon-192.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="LOG-ROK"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker"in navigator&&isSecureContext)addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){})})</script>')
+
 OUT = '<form method="post" action="/keluar" class="out"><button title="Keluar dari LOG-ROK">Keluar</button></form>'
 
 
-NAV = [("/", "Dashboard"), ("/nyala", "Nyala / Mati"), ("/masalah", "PC Bermasalah"), ("/inventaris", "Inventaris"), ("/jaringan", "Jaringan"),
+NAV = [("/", "Dashboard"), ("/nyala", "Online / Offline"), ("/masalah", "PC Bermasalah"), ("/inventaris", "Inventaris"), ("/jaringan", "Jaringan"),
        ("/keamanan", "Keamanan"), ("/tiket", "Tiket"), ("/lainnya", "Lainnya")]
 
 
+# tombol Kembali di halaman PC: kembali ke daftar terakhir lengkap dengan sortir, filter, dan pencariannya.
+# Disimpan di sessionStorage (per tab), jadi tetap benar walau halaman PC sempat menyimpan formulir.
+BALIK_JS = ("<script>try{var B=sessionStorage,P=location.pathname;if(!/^\\/(pc\\/|login|akun)/.test(P))B.setItem('logrok-balik',P+location.search);"
+            "addEventListener('DOMContentLoaded',function(){var a=document.querySelector('[data-balik]'),u=B.getItem('logrok-balik');"
+            "if(a&&u){a.href=u;a.hidden=false}})}catch(x){}</script>")
+
+
+def who_box():
+    u = me()
+    return f'<a class="siapa" href="/akun" title="Akun saya">{e(u["name"])}</a>' if ADMIN_PASS and u else ""
+
+
+_PETUGAS = re.compile(r'<input([^>]*?)\sname="petugas"([^>]*)>')
+
+
+def lock_officer(body):
+    """Petugas yang login dengan akunnya sendiri: kolom "Nama petugas" terisi namanya dan tidak bisa diganti."""
+    u = me()
+    if not u or u["username"] == ADMIN_USER:
+        return body
+
+    def fix(m):
+        attrs = re.sub(r'\svalue="[^"]*"', "", m.group(1) + m.group(2))
+        return f'<input{attrs} name="petugas" value="{e(u["name"])}" readonly title="Tercatat atas nama akun Anda">'
+    return _PETUGAS.sub(fix, body)
+
+
 def page(title, body, active="", q=""):
+    body = lock_officer(body)
     if active in ("/log", "/agent", "/pengaturan", "/cpu", "/cetak"):
         active = "/lainnya"
     try:
@@ -1898,11 +2005,11 @@ def page(title, body, active="", q=""):
     links = "".join(f'<a href="{u}"{cur(u == active)}>{t}{f" <b class=nb>{baru}</b>" if u == "/tiket" and baru else ""}</a>' for u, t in NAV)
     target = active if active in ("/inventaris", "/masalah", "/agent", "/jaringan", "/keamanan", "/tiket") else "/nyala"
     return f"""<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} · {APP}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>{e(title)} · {APP}</title>{PWA_HEAD}{BALIK_JS}
 <noscript><meta http-equiv="refresh" content="120"></noscript><script>(function(c){{if(self!==top)c.add("sisip");try{{if(localStorage.getItem("logrok-diam")=="1")c.add("diam")}}catch(x){{}}}})(document.documentElement.classList)</script>
 <link rel="expect" href="#akhir" blocking="render"><style>{CSS}</style></head><body>
 <header class="hd"><a class="brand" href="/" title="{APP_LONG}"><img class="f" data-logo alt="" width="34" height="34">{APP}</a>
-<nav class="menu" aria-label="Menu utama">{links}</nav><span class="ver">v{VERSION}, data {fmt_local(now_utc(), "%d-%m-%Y %H:%M")}</span>{OUT if ADMIN_PASS else ""}
+<nav class="menu" aria-label="Menu utama">{links}</nav><span class="ver">v{VERSION}, data {fmt_local(now_utc(), "%d-%m-%Y %H:%M")}</span>{who_box()}{OUT if ADMIN_PASS else ""}
 <form action="{target}" role="search"><input type="search" name="q" value="{e(q)}" aria-label="Cari PC" placeholder="Cari nama, IP, MAC, serial, user"></form></header>
 <main>{body}</main><script src="/orang.js"></script><script>{JS}</script><i id="akhir"></i></body></html>"""
 
@@ -1943,7 +2050,7 @@ def el(text, width=190):
 
 
 def state(on):
-    return '<span class="st on"><i></i>Nyala</span>' if on else '<span class="st off"><i></i>Mati</span>'
+    return '<span class="st on"><i></i>Online</span>' if on else '<span class="st off"><i></i>Offline</span>'
 
 
 def meter(pct, warn=75, bad=90):
@@ -1987,10 +2094,37 @@ def paginate(items, pg, base):
     return part, '<span>Halaman</span>' + seg([(f"{base}&p={i}", str(i), i == pg) for i in range(1, pages + 1)])
 
 
+_assets = {}   # nama -> (mtime, isi, etag, isi gzip atau None)
+
+
+def _asset_entry(name):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
+    mt = os.path.getmtime(path)
+    got = _assets.get(name)
+    if not got or got[0] != mt:
+        with open(path, "rb") as f:
+            data = f.read()
+        packed = gzip.compress(data, 6) if name.endswith((".js", ".html", ".css", ".json", ".webmanifest", ".svg")) else None
+        got = _assets[name] = (mt, data, '"' + hashlib.sha1(data).hexdigest()[:20] + '"', packed)
+    return got
+
+
 def asset(name):
-    """File tampilan di folder yang sama dengan app.py. Dashboard tidak mengambil apa pun dari internet."""
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as f:
-        return f.read()
+    """File tampilan di folder yang sama dengan app.py. Dashboard tidak mengambil apa pun dari internet.
+    Isinya disimpan di memori dan baru dibaca ulang bila filenya berubah."""
+    return _asset_entry(name)[1]
+
+
+def static(start_response, environ, name, ctype, cache="no-cache"):
+    """Kirim file tampilan dengan ETag: browser cukup bertanya "masih sama?" dan menerima 304 tanpa isi."""
+    _, data, tag, packed = _asset_entry(name)
+    head = {"ETag": tag, "Cache-Control": cache, "Vary": "Accept-Encoding"}
+    if environ.get("HTTP_IF_NONE_MATCH") == tag:
+        return _resp(start_response, 304, b"", ctype, head)
+    if packed is not None and "gzip" in environ.get("HTTP_ACCEPT_ENCODING", ""):
+        head["Content-Encoding"] = "gzip"
+        return _resp(start_response, 200, packed, ctype, head, zip_ok=False)
+    return _resp(start_response, 200, data, ctype, head, zip_ok=False)
 
 
 def map_data():
@@ -2004,8 +2138,11 @@ def map_data():
         active = {r["mac"]: f'{CMD_TEXT[r["kind"]]}: {r["status"]}'
                   for r in d.execute("SELECT mac, kind, status FROM commands WHERE " + _ACTIVE_SQL).fetchall()}
     pcs = []
+    with db() as d:
+        inet = inet_target(settings(d))
     for c in overview():
         inv = c["_inv"]
+        r = (c["_health"].get("ping") or {}).get(inet) if inet else None
         spec = [short_cpu(inv.get("cpu")) if inv.get("cpu") else "", f"RAM {num(inv['ram_gb'])} GB" if inv.get("ram_gb") else ""]
         spec += [f"{d.get('type') or 'Disk'} {num(d.get('size_gb'))} GB" for d in inv.get("disks") or []]
         spec.append(inv.get("os_name") or "")
@@ -2017,9 +2154,10 @@ def map_data():
             "ingat": "" if not ADMIN_PASS else "bisa" if can_command(c["agent_version"]) else "lama", "cmd": active.get(c["mac"], ""),
             "cari": " ".join(str(inv.get(k) or "") for k in ("serial", "model", "manufacturer", "bedesk_id")),
             "ss": sorted(([sec(x["start"]), sec(x["end_ts"])] for x in c["_sess"]), key=lambda x: x[0]),
+            "net": [_num(r.get("ms")), _num(r.get("loss")) or 0] if isinstance(r, dict) else None,
         })
     return {"now": int(now_utc().timestamp()), "tz": TZ.utcoffset(None).total_seconds() / 3600, "watt": WATT, "tarif": TARIF,
-            "long": LONG_HOURS, "pcs": pcs, "login": bool(ADMIN_PASS)}
+            "long": LONG_HOURS, "pcs": pcs, "login": bool(ADMIN_PASS), "inet": inet}
 
 
 # Kolom tabel Nyala / Mati yang bisa diurutkan: kunci -> (fungsi urut, urutan pertama menurun?)
@@ -2062,7 +2200,7 @@ def render_power(flt, q, pg=1, srt="", dsc=""):
     waste = sum(c["kwh"] for c in comps if c["role"] != "pelayanan" and c["long_count"])
     filters = {
         "semua": ("Semua", lambda c: True),
-        "nyala": ("Sedang nyala", lambda c: c["online"]),
+        "nyala": ("Online", lambda c: c["online"]),
         "tindakan": ("Perlu tindakan", lambda c: c["flag"] in ("matikan", "konfirmasi")),
         "pelayanan": ("Pelayanan", lambda c: c["role"] == "pelayanan"),
         "belum": ("Belum ditentukan", lambda c: c["role"] == "belum"),
@@ -2071,7 +2209,7 @@ def render_power(flt, q, pg=1, srt="", dsc=""):
     shown = [c for c in comps if filters[flt][1](c) and match(c, q)]
     order = {"matikan": 0, "konfirmasi": 1, "pernah-24j": 2, "": 3, "ok-pelayanan": 4}
     shown.sort(key=lambda c: (order.get(c["flag"], 3), not c["online"], (c["hostname"] or "").lower()))
-    srt = srt if srt in POWER_SORT else ""
+    srt = srt if srt in POWER_SORT else "uptime"   # bawaan: yang online dulu, uptime terlama di atas
     desc = (dsc == "1") if dsc in ("0", "1") else bool(srt and POWER_SORT[srt][1])
     if srt:   # urutan bawaan di atas jadi penentu kedua untuk nilai yang sama
         shown.sort(key=POWER_SORT[srt][0], reverse=desc)
@@ -2109,16 +2247,16 @@ def render_power(flt, q, pg=1, srt="", dsc=""):
              else "Belum ada PC terdaftar. Jalankan install-agent.bat sebagai administrator di PC klien.")
     body = f"""<div class="sum">
 <a href="/nyala?f=semua"><b>{len(comps)}</b>terdaftar</a>
-<a class="g" href="/nyala?f=nyala"><b>{n_on}</b>nyala</a>
+<a class="g" href="/nyala?f=nyala"><b>{n_on}</b>online</a>
 <a class="{'d' if n_mat else ''}" href="/nyala?f=tindakan" title="PC biasa yang nyala 24 jam atau lebih"><b>{n_mat}</b>harus dimatikan</a>
 <a class="{'w' if n_konf else ''}" href="/nyala?f=tindakan" title="Nyala 24 jam atau lebih dan jenisnya belum ditentukan"><b>{n_konf}</b>perlu konfirmasi</a>
 <a href="/nyala?f=pelayanan"><b>{n_pel}</b>pelayanan</a>
 <a class="{'d' if n_prob else ''}" href="/masalah"><b>{n_prob}</b>bermasalah tinggi</a>
 <div title="Pemakaian 7 hari PC non-pelayanan yang pernah nyala 24 jam atau lebih"><b>{waste:.0f} kWh</b>Rp {rupiah(waste * TARIF)} / 7 hari</div></div>
-<section class="panel list"><div class="in"><div class="bar"><h1>Nyala / Mati</h1>{fl}</div>
+<section class="panel list"><div class="in"><div class="bar"><h1>Online / Offline</h1>{fl}</div>
 {grid(heads, "".join(rows), empty)}
 <div class="bar foot"><span>{total} PC</span>{pager}<span class="sp">Mati = {OFFLINE_MIN} menit tanpa kabar. Daya {WATT:.0f} W per PC. Dimuat ulang tiap 2 menit.</span></div></div></section>"""
-    return page("Nyala / Mati", body, "/nyala", q)
+    return page("Online / Offline", body, "/nyala", q)
 
 
 def render_problems(q):
@@ -2517,7 +2655,7 @@ def render_pc(mac):
     iprows = "".join(f"<tr><td>{fmt_local(r['ts'])}</td><td class=mono>{e(r['old_ip'] or '(pertama)')}</td><td class=mono>{e(r['new_ip'])}</td></tr>" for r in ips)
     evrows = "".join(f"<tr><td>{fmt_local(v['ts'])}</td><td>{event_tag(v['type'])}</td><td class=wrap>{e(v['detail'])}</td></tr>" for v in evs)
     role = tag(ROLE_TEXT.get(c["role"], c["role"]), "ok" if c["role"] == "pelayanan" else "s3")
-    body = f"""<div class="head"><span class="p">{face(c, 54)}</span><h1>{e(c['hostname'] or mac)}</h1><span class="mono">{e(c['mac'])}</span>
+    body = f"""<div class="head"><a class="btn balik" data-balik hidden href="/nyala" title="Kembali ke daftar sebelumnya, sortir tetap">{icon("left")}Kembali</a><span class="p">{face(c, 54)}</span><h1>{e(c['hostname'] or mac)}</h1><span class="mono">{e(c['mac'])}</span>
 <span>{state(c['online'])} {since}</span>{role}<span class="muted">{e(c['note'])}</span>
 {tag(f"nama baru {x['nama_baru']} setelah restart", "s2") if x.get("nama_baru") else ""}</div>
 <div class="cols"><div class="stack">{panel("Masalah", probs, pad=True)}{command_panel(c, cmds, why)}{panel("Pengaturan PC ini", setform, pad=True)}
@@ -2612,7 +2750,10 @@ def render_agent(q, error=""):
         info = {"stop": "belum dikirim", "uji": "dikirim ke PC uji", "semua": "dikirim ke semua PC"}.get(mode, "belum dikirim")
         title = f'<span>Rilis <b>{e(rel["version"])}</b>, {info}. Diterbitkan {fmt_local(rel.get("published"))}.</span>'
         proven = any(c["agent_version"] == rel["version"] for c in comps)
-        acts = ['<button name="aksi" value="uji">Kirim ke PC yang dicentang</button>'] if mode != "semua" else []
+        # centang semua / kosongkan: hanya PC yang tampil di tabel (hasil cari), tanpa mengirim formulir
+        pick_all = ("""<button type="button" onclick="this.form.querySelectorAll('input[name=pc][type=checkbox]').forEach(c=>c.checked=true)">Centang semua</button>"""
+                    """<button type="button" onclick="this.form.querySelectorAll('input[name=pc][type=checkbox]').forEach(c=>c.checked=false)">Kosongkan</button>""")
+        acts = [pick_all, '<button name="aksi" value="uji">Kirim ke PC yang dicentang</button>'] if mode != "semua" else []
         if mode != "semua":
             why = "" if proven else ' disabled title="Aktif setelah minimal satu PC berhasil memakai versi ini"'
             acts.append(f'<button class="go" name="aksi" value="semua"{why}>Kirim ke semua PC</button>')
@@ -3058,7 +3199,7 @@ def actions_of(start, end, officer=""):
 
 def save_action(f, now=None):
     now = now or now_utc()
-    officer = " ".join(f.get("petugas", "").split())[:60]
+    officer = officer_name(f.get("petugas", ""))
     kind, text = f.get("jenis", ""), " ".join(f.get("uraian", "").split())[:500]
     if not officer or not text:
         raise CommandError("Isi nama petugas dan uraian tindakan.")
@@ -3275,7 +3416,7 @@ def render_network(flt, q):
                 cells.append("-" if not vals else (f"{sum(ok) / len(ok):.0f} ms" if ok else "") + (" " + tag(f"{fail} putus", "s1") if fail else ""))
             rows.append(f"<tr><td><b>{e(rm)}</b></td><td class=r>{len(cs)}</td>" + "".join(f"<td>{x}</td>" for x in cells) +
                         f"<td class=r>{sum(1 for c in cs if net_problems(c['_health']))}</td><td class=r>{gb(sum(week.get(c['mac'], 0) for c in cs))}</td></tr>")
-        heads = [("Ruangan", ""), ("PC nyala", "r")] + [(f"Ping {t}", "") for _, t in cols] + [("PC bermasalah", "r"), ("Data 7 hari", "r")]
+        heads = [("Ruangan", ""), ("PC online", "r")] + [(f"Ping {t}", "") for _, t in cols] + [("PC bermasalah", "r"), ("Data 7 hari", "r")]
         table = grid(heads, "".join(rows), "Belum ada PC yang menyala.")
     else:
         rows = []
@@ -3584,7 +3725,7 @@ def save_ticket(f, now=None):
     status = f.get("status", "")
     if not tid.isdecimal() or status not in TICKET_STATUS:
         raise CommandError("Data tidak valid.")
-    officer = " ".join(f.get("petugas", "").split())[:60]
+    officer = officer_name(f.get("petugas", ""))
     if status != "baru" and not officer:
         raise CommandError("Isi nama petugas yang menangani.")
     with db() as c:
@@ -3642,7 +3783,7 @@ PC yang sedang menjalankan perintah lain dilewati.</p></div></div></section>
 def send_announce(f, now=None):
     """Buat perintah "umum" untuk tiap PC sasaran. Hasil: teks ringkasan."""
     now = now or now_utc()
-    officer = " ".join(f.get("petugas", [""])[0].split())[:60]
+    officer = officer_name(f.get("petugas", [""])[0])
     message = " ".join(f.get("pesan", [""])[0].split())[:300]
     if not ADMIN_PASS:
         raise CommandError("Fitur ini hanya aktif bila password dashboard (LOGROK_ADMIN_PASS) sudah diisi.")
@@ -3688,6 +3829,10 @@ def render_more():
              ("/log", "Log Kejadian", "Semua kejadian: nyala, mati, ganti IP, perintah."),
              ("/agent", "Agent", "Versi agent di tiap PC dan update otomatis."),
              ("/pengaturan", "Pengaturan", "Identitas instansi, pemantauan, matikan otomatis.")]
+    if ADMIN_PASS and is_admin():
+        items.append(("/pengguna", "Akun petugas", "Buat akun tiap petugas dan lihat log siapa melakukan apa."))
+    if ADMIN_PASS:
+        items.append(("/akun", "Akun saya", "Ganti password akun Anda."))
     cards = "".join(f'<a class="kt" href="{u}"><b>{e(t)}</b><span>{e(d)}</span></a>' for u, t, d in items)
     return page("Lainnya", f'<section class="panel cmd"><div class="in"><div class="ph"><h1>Lainnya</h1></div><div class="kts">{cards}</div></div></section>', "/lainnya")
 
@@ -3711,6 +3856,8 @@ def settings_panels(error="", saved="", which=""):
     pantau = f"""{msg("fitur")}<form method="post" action="/pengaturan/fitur" class="set">{form_key()}
 <label for="sp">Alamat yang di-ping</label><input id="sp" name="ping" value="{e(s['ping'])}" maxlength="300" placeholder="mis. 10.10.1.5, simrs.rsud.local">
 <span></span><p class="why">Selain gateway dan server LOG-ROK. Maksimal 5 alamat, mis. server SIMRS, PACS, printer jaringan.</p>
+<label for="si">Cek internet</label><input id="si" name="inet" value="{e(s['inet'])}" maxlength="63" placeholder="mis. 8.8.8.8 atau google.com">
+<span></span><p class="why">Satu alamat di internet. Bila ping ke alamat ini berhasil, kartu PC menampilkan tanda terhubung ke internet. Kosongkan untuk mematikan.</p>
 <label for="su">Flashdisk</label><select id="su" name="usb">{usb}</select>
 {'<span></span>' + ck("usb_beritahu", "Kirim pemberitahuan saat flashdisk tak dikenal dicolok") if TELEGRAM else ""}
 {app_fields}
@@ -3750,7 +3897,7 @@ def save_feature_settings(which, f):
     new = {}
     if which == "fitur":
         new = {"ping": one("ping")[:300], "usb": one("usb") if one("usb") in USB_MODES else "tidak",
-               "lapor": "1" if one("lapor") else "0"}
+               "lapor": "1" if one("lapor") else "0", "inet": one("inet").strip()[:63]}
         new["kms_resmi"] = ", ".join(w for w in banned_list(f.get("kms_resmi", [""])[0]) if re.fullmatch(r"[A-Za-z0-9.\-:]{3,80}", w))[:300]
         for k in APP_GROUPS:
             new["app_" + k] = ", ".join(banned_list(f.get("app_" + k, [""])[0]))[:1500]
@@ -3758,6 +3905,8 @@ def save_feature_settings(which, f):
         if TELEGRAM:   # selama Telegram mati, kotak ini tidak tampil: nilai lama dibiarkan
             new["usb_beritahu"] = "1" if one("usb_beritahu") else "0"
         bad = [t for t in re.split(r"[\s,;]+", new["ping"]) if t and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.\-]{0,62}", t)]
+        if new["inet"] and not inet_target(new):
+            bad.append(new["inet"])
         if bad:
             raise CommandError(f"Alamat tidak valid: {', '.join(bad)}")
     elif which == "jadwal":
@@ -3803,7 +3952,7 @@ CREDIT = "Dikembangkan oleh Bachrun Alich Qodrah · Divisi End User Support · 2
 SLIDES = [   # gambar dari data simulasi, bukan PC sungguhan, karena halaman login terbuka untuk siapa saja di jaringan
     ("Peta PC", "Satu orang satu PC. Lobi untuk yang menyala, kemah untuk yang mati. Makin merah, makin lama menyala."),
     ("Kartu PC", "Klik orangnya untuk melihat uptime, masalah, dan mengirim pengingat restart."),
-    ("Nyala / Mati", "PC yang lupa dimatikan, lengkap dengan lama menyala dan pemakaian listriknya."),
+    ("Online / Offline", "PC yang lupa dimatikan, lengkap dengan lama menyala dan pemakaian listriknya."),
     ("PC Bermasalah", "Disk hampir penuh, antivirus mati, Windows belum aktif, diurutkan dari yang paling berbahaya."),
     ("Rincian PC", "Jaringan, riwayat IP, Reliability Monitor, dan inventaris dalam satu halaman."),
     ("Inventaris", "Merek, CPU, RAM, disk, dan lisensi semua PC. Bisa diunduh ke Excel."),
@@ -3816,18 +3965,114 @@ def _session_key():
     return hashlib.sha256(b"logrok-sesi\0" + ADMIN_PASS.encode() + b"\0" + TOKEN.encode()).digest()
 
 
-def make_session(remember, now=None):
+def make_session(remember, now=None, user=None):
+    """Isi cookie sesi. Admin (password dashboard): exp.ingat.tanda. Akun petugas: exp.ingat.nama.versi.tanda;
+    versi berasal dari hash password, jadi password diganti atau akun dinonaktifkan = sesinya ikut tidak berlaku."""
     body = f"{int((now or time.time()) + (SESSION_LONG if remember else SESSION_SHORT))}.{1 if remember else 0}"
+    if user and user.get("username") != ADMIN_USER:
+        body += f".{user['username']}.{user_ver(user)}"
     return body + "." + hmac.new(_session_key(), body.encode(), "sha256").hexdigest()
 
 
 def valid_session(value, now=None):
-    exp, _, rest = (value or "").partition(".")
-    rem, _, sig = rest.partition(".")
+    """Pengguna pemilik sesi (dict) atau False."""
+    parts = (value or "").split(".")
+    if len(parts) not in (3, 5):
+        return False
+    exp, rem, sig = parts[0], parts[1], parts[-1]
     if not exp.isdecimal() or rem not in ("0", "1"):
         return False
-    good = hmac.new(_session_key(), f"{exp}.{rem}".encode(), "sha256").hexdigest()
-    return hmac.compare_digest(sig.encode(), good.encode()) and int(exp) > (now or time.time())
+    good = hmac.new(_session_key(), ".".join(parts[:-1]).encode(), "sha256").hexdigest()
+    if not (hmac.compare_digest(sig.encode(), good.encode()) and int(exp) > (now or time.time())):
+        return False
+    if len(parts) == 3:
+        return dict(ADMIN)
+    u = get_user(parts[2])
+    return u if u and u["active"] and hmac.compare_digest(user_ver(u).encode(), parts[3].encode()) else False
+
+
+# ---- akun petugas: tiap orang punya nama pengguna dan password sendiri, jadi tindakan tercatat atas namanya
+ADMIN_USER = "admin"
+ADMIN = {"username": ADMIN_USER, "name": "Admin", "role": "admin", "active": 1}
+USER_ROLES = {"petugas": "Petugas", "admin": "Admin (boleh mengatur akun)"}
+PW_MIN = 8
+
+
+def hash_pw(pw, salt=None, n=200_000):
+    salt = salt or secrets.token_bytes(16)
+    return f"pbkdf2_sha256${n}${salt.hex()}${hashlib.pbkdf2_hmac('sha256', pw.encode(), salt, n).hex()}"
+
+
+def check_pw(pw, stored):
+    try:
+        _, n, salt, h = stored.split("$")
+        return hmac.compare_digest(hash_pw(pw, bytes.fromhex(salt), int(n)).split("$")[3], h)
+    except (ValueError, AttributeError):
+        return False
+
+
+def user_ver(u):
+    return hashlib.sha256(u["pw"].encode()).hexdigest()[:12]
+
+
+def get_user(username):
+    if not re.fullmatch(r"[a-z0-9_-]{3,32}", username or ""):
+        return None
+    with db() as c:
+        r = c.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+    return dict(r) if r else None
+
+
+def me():
+    """Pengguna yang sedang login pada permintaan ini (None bila dashboard tanpa password)."""
+    return getattr(_req, "user", None)
+
+
+def is_admin():
+    u = me()
+    return not ADMIN_PASS or bool(u and u["role"] == "admin")
+
+
+def officer_name(given):
+    """Nama petugas untuk catatan: akun petugas selalu memakai namanya sendiri; admin bersama tetap mengetik nama."""
+    u = me()
+    if u and u["username"] != ADMIN_USER:
+        return u["name"][:60]
+    return " ".join(str(given or "").split())[:60]
+
+
+def log_user(act, detail="", username=None, ip=None, now=None):
+    u = me()
+    who = username or (u["username"] if u else "-")
+    env = getattr(_req, "env", None) or {}
+    with db() as c:
+        c.execute("INSERT INTO user_log(ts, username, act, detail, ip) VALUES (?,?,?,?,?)",
+                  (iso(now or now_utc()), who[:40], act[:40], str(detail)[:400], (ip if ip is not None else env.get("REMOTE_ADDR", ""))[:45]))
+
+
+SECRET_FIELDS = {"kunci", "sandi", "sandi2", "pw", "password", "token", "tg_token"}
+
+
+def post_detail(raw):
+    """Ringkasan isi formulir untuk log aktivitas, tanpa password dan kunci formulir."""
+    try:
+        f = parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True)
+    except ValueError:
+        return ""
+    return "; ".join(f"{k}={','.join(v)[:80]}" for k, v in f.items() if k not in SECRET_FIELDS and not k.startswith("id_logo"))[:400]
+
+
+def user_check(username, password):
+    """Cek login. Nama kosong atau "admin" = password dashboard; selainnya akun petugas yang aktif."""
+    username = (username or "").strip().lower()
+    if username in ("", ADMIN_USER):
+        return dict(ADMIN) if ADMIN_PASS and hmac.compare_digest(password.encode(), ADMIN_PASS.encode()) else None
+    u = get_user(username)
+    if u and u["active"] and check_pw(password, u["pw"]):
+        return u
+    if not u:
+        hash_pw(password)   # waktu sama dengan akun yang ada, supaya nama pengguna tidak bisa ditebak dari lamanya jawaban
+    return None
 
 
 def _cookie(environ, name):
@@ -3854,12 +4099,16 @@ def login_wait(ip, now=None):
         return max(0, int(f[1] - (now or time.time()) + .999)) if f else 0
 
 
-def login_attempt(ip, password, now=None):
-    """Hasil: (berhasil, detik tunggu). Lima kali salah: dikunci 30 detik, berlipat sampai 15 menit."""
+def login_attempt(ip, password, now=None, username="", out=None):
+    """Hasil: (berhasil, detik tunggu). Lima kali salah: dikunci 30 detik, berlipat sampai 15 menit.
+    out (dict) diisi pengguna yang berhasil masuk."""
     now = now or time.time()
     if login_wait(ip, now):
         return False, login_wait(ip, now)
-    ok = bool(ADMIN_PASS) and hmac.compare_digest(password.encode(), ADMIN_PASS.encode())
+    u = user_check(username, password) if ADMIN_PASS else None
+    ok = bool(u)
+    if ok and out is not None:
+        out.update(u)
     with _fails_lock:
         if ok:
             _fails.pop(ip, None)
@@ -3923,7 +4172,7 @@ document.addEventListener('visibilitychange',jalan);ke(0);jalan();
 """
 
 
-def render_login(error="", nxt="/"):
+def render_login(error="", nxt="/", who=""):
     with db() as c:
         idn = identity(c)
     org = (f'<div class="org">{f"""<img alt="" src="data:image/png;base64,{e(idn["logo"])}">""" if idn["logo"] else ""}'
@@ -3933,15 +4182,17 @@ def render_login(error="", nxt="/"):
                    f'<figcaption><b>{e(t)}</b><span>{e(d)}</span></figcaption></figure>' for n, (t, d) in enumerate(SLIDES, 1))
     dots = "".join(f'<button type="button" aria-label="Tampilan {n}: {e(t)}"></button>' for n, (t, _) in enumerate(SLIDES, 1))
     return f"""<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Masuk · {APP}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Masuk · {APP}</title>{PWA_HEAD}
 <script>try{{if(localStorage.getItem("logrok-diam")=="1")document.documentElement.classList.add("diam")}}catch(x){{}}</script>
 <style>{CSS}{LOGIN_CSS}</style></head><body class="masuk">
 <main class="lg"><section class="kiri"><div class="panel kartu"><div class="in">
 <div class="merek"><img class="f" data-logo alt="" width="48" height="48"><div><b>{APP}</b><span>{APP_LONG}</span></div></div>{org}
 <h1>Masuk</h1><p class="why">Pantau nyala-mati, masalah, dan inventaris PC.</p>{err}
 <form method="post" action="/login"><input type="hidden" name="next" value="{e(nxt)}">
-<label for="sandi">Password dashboard</label>
-<div class="pw"><input id="sandi" name="sandi" type="password" autocomplete="current-password" required autofocus><button type="button" class="lihat" aria-pressed="false" aria-controls="sandi">Lihat</button></div>
+<label for="pengguna">Nama pengguna</label>
+<input id="pengguna" name="pengguna" value="{e(who)}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="kosongkan bila memakai password admin">
+<label for="sandi">Password</label>
+<div class="pw"><input id="sandi" name="sandi" type="password" autocomplete="current-password" required><button type="button" class="lihat" aria-pressed="false" aria-controls="sandi">Lihat</button></div>
 <label class="ck"><input type="checkbox" name="ingat" value="1"><span>Tetap masuk di komputer ini (30 hari)</span></label>
 <button class="go">Masuk</button></form></div></div>
 <p class="kredit">Dikembangkan oleh <b>Bachrun Alich Qodrah</b><br>Divisi End User Support · 2026</p></section>
@@ -3956,36 +4207,62 @@ def post_login(start_response, environ, raw):
     if not _same_origin(environ):
         return _resp(start_response, 403, "Formulir tidak dikenal.")
     ip = environ.get("REMOTE_ADDR", "")
-    ok, wait = login_attempt(ip, f.get("sandi", ""))
+    who, user = (f.get("pengguna") or "").strip().lower()[:32], {}
+    ok, wait = login_attempt(ip, f.get("sandi", ""), username=who, out=user)
     if not ok:
-        msg = f"Terlalu banyak percobaan. Coba lagi dalam {wait} detik." if wait else "Password salah."
-        return _resp(start_response, 429 if wait else 401, render_login(msg, nxt))
+        if not wait:
+            log_user("gagal masuk", "", username=who or ADMIN_USER, ip=ip)
+        msg = f"Terlalu banyak percobaan. Coba lagi dalam {wait} detik." if wait else "Password salah, atau nama pengguna tidak dikenal."
+        return _resp(start_response, 429 if wait else 401, render_login(msg, nxt, who))
+    log_user("masuk", "", username=user["username"], ip=ip)
     rem = f.get("ingat") == "1"
-    ck = f"{SESSION_COOKIE}={make_session(rem)}; Path=/; HttpOnly; SameSite=Lax" + (f"; Max-Age={SESSION_LONG}" if rem else "")
+    ck = f"{SESSION_COOKIE}={make_session(rem, user=user)}; Path=/; HttpOnly; SameSite=Lax" + (f"; Max-Age={SESSION_LONG}" if rem else "")
     return _resp(start_response, 303, "", extra={"Location": nxt, "Set-Cookie": ck})
 
 
 # =============================================================== HTTP (WSGI)
-STATUS = {200: "200 OK", 303: "303 See Other", 400: "400 Bad Request", 401: "401 Unauthorized", 403: "403 Forbidden",
+STATUS = {200: "200 OK", 303: "303 See Other", 304: "304 Not Modified", 400: "400 Bad Request", 401: "401 Unauthorized", 403: "403 Forbidden",
           404: "404 Not Found", 413: "413 Payload Too Large", 429: "429 Too Many Requests", 500: "500 Internal Server Error"}
 
 
-def _resp(start_response, code, body, ctype="text/html; charset=utf-8", extra=None):
+_req = threading.local()   # permintaan yang sedang dilayani thread ini (environ, pengguna)
+CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+       "font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; "
+       "form-action 'self'; frame-ancestors 'self'")
+
+
+def _resp(start_response, code, body, ctype="text/html; charset=utf-8", extra=None, zip_ok=True):
     data = body.encode("utf-8") if isinstance(body, str) else body
+    env = getattr(_req, "env", None) or {}
+    extra = dict(extra or {})
+    # halaman dan JSON dikompres gzip: 3-6x lebih kecil, terasa di HP dan Wi-Fi lemah
+    if zip_ok and len(data) > 1400 and ctype.startswith(("text/", "application/json")) and "gzip" in env.get("HTTP_ACCEPT_ENCODING", ""):
+        data = gzip.compress(data, 5)
+        extra.update({"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
     headers = {"Content-Type": ctype, "Content-Length": str(len(data)), "Cache-Control": "no-store",
-               "X-Frame-Options": "SAMEORIGIN", "X-Content-Type-Options": "nosniff", **(extra or {})}
+               "X-Frame-Options": "SAMEORIGIN", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", **extra}
+    if ctype.startswith("text/html"):
+        headers["Content-Security-Policy"] = CSP
     start_response(STATUS.get(code, f"{code} X"), list(headers.items()))
     return [data]
 
 
 def _authorized(environ):
-    if not ADMIN_PASS or valid_session(_cookie(environ, SESSION_COOKIE)):
+    _req.user = None
+    if not ADMIN_PASS:
+        return True
+    u = valid_session(_cookie(environ, SESSION_COOKIE))
+    if u:
+        _req.user = u
         return True
     h = environ.get("HTTP_AUTHORIZATION", "")   # tetap diterima untuk skrip dan alat lain
     if h.startswith("Basic "):
         try:
-            _, _, pw = base64.b64decode(h[6:]).decode("utf-8").partition(":")
-            return hmac.compare_digest(pw.encode(), ADMIN_PASS.encode())
+            name, _, pw = base64.b64decode(h[6:]).decode("utf-8").partition(":")
+            u = user_check(name, pw)
+            if u:
+                _req.user = u
+                return True
         except (ValueError, UnicodeDecodeError):
             pass
     return False
@@ -3997,6 +4274,7 @@ def _json(start_response, code, obj):
 
 def app(environ, start_response):
     """Aplikasi WSGI utama (dijalankan oleh run_local.py)."""
+    _req.env = environ
     init_db()
     method = environ.get("REQUEST_METHOD", "GET")
     path = environ.get("PATH_INFO", "/") or "/"
@@ -4041,16 +4319,21 @@ def app(environ, start_response):
     if path == "/keluar" and method == "POST":
         if not _same_origin(environ):
             return _resp(start_response, 403, "Formulir tidak dikenal.")
+        if ADMIN_PASS and _authorized(environ):
+            log_user("keluar")
         return _resp(start_response, 303, "", extra={"Location": "/login" if ADMIN_PASS else "/",
                                                      "Set-Cookie": f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+    if path in ("/manifest.webmanifest", "/sw.js") or re.fullmatch(r"/ikon-(192|512|maskable-512)\.png", path):
+        kind = {"webmanifest": "application/manifest+json", "js": "text/javascript; charset=utf-8", "png": "image/png"}[path.rsplit(".", 1)[1]]
+        return static(start_response, environ, path[1:], kind, "no-cache" if path == "/sw.js" else "private, max-age=86400")
     if path == "/sofia-sans.woff2":
-        return _resp(start_response, 200, asset("sofia-sans.woff2"), "font/woff2", {"Cache-Control": "private, max-age=604800"})
+        return static(start_response, environ, "sofia-sans.woff2", "font/woff2", "private, max-age=604800")
     if path in ("/orang.js", "/peta.js"):
-        return _resp(start_response, 200, asset(path[1:]), "text/javascript; charset=utf-8")
+        return static(start_response, environ, path[1:], "text/javascript; charset=utf-8")
     if path == "/peta.jpg":
-        return _resp(start_response, 200, asset("peta.jpg"), "image/jpeg", {"Cache-Control": "private, max-age=86400"})
+        return static(start_response, environ, "peta.jpg", "image/jpeg", "private, max-age=86400")
     if path in ("/jalur1.webp", "/jalur2.webp"):
-        return _resp(start_response, 200, asset(path[1:]), "image/webp", {"Cache-Control": "private, max-age=86400"})
+        return static(start_response, environ, path[1:], "image/webp", "private, max-age=86400")
     m = re.fullmatch(r"/sorot/([1-9])\.jpg", path)
     if m and int(m.group(1)) <= len(SLIDES):
         try:
@@ -4064,7 +4347,23 @@ def app(environ, start_response):
             back = path + ("?" + environ["QUERY_STRING"] if environ.get("QUERY_STRING") else "")
             return _resp(start_response, 303, "", extra={"Location": "/login?next=" + quote(back, safe="")})
         return _resp(start_response, 401, "Perlu login")
+    if method == "POST" and not _same_origin(environ):   # semua formulir dashboard harus datang dari halaman LOG-ROK sendiri
+        return _resp(start_response, 403, "Formulir tidak dikenal.")
+    if method == "POST" and ADMIN_PASS:   # catat siapa melakukan apa: setiap formulir yang berhasil masuk log aktivitas
+        body = environ["wsgi.input"].read(length) if length else b""
+        environ["wsgi.input"] = io.BytesIO(body)
+        real_sr = start_response
+
+        def start_response(status, headers, *a):
+            if int(status[:3]) < 400 and path != "/pengguna":
+                try:
+                    log_user(POST_ACT.get(path, path), post_detail(body))
+                except Exception:
+                    pass
+            return real_sr(status, headers, *a)
     try:
+        if path in ("/pengguna", "/akun"):
+            return users_page(start_response, environ, method, path, length, g)
         if method == "POST" and path == "/role":
             raw = environ["wsgi.input"].read(length) if length else b""
             update_settings(parse_qs(raw.decode("utf-8"), keep_blank_values=True))
@@ -4097,7 +4396,7 @@ def app(environ, start_response):
         if path == "/nyala" or (path == "/" and (g("f") or g("q") or g("p"))):   # bentuk kedua: bookmark versi lama
             return _resp(start_response, 200, render_power(g("f"), g("q"), g("p"), g("s"), g("d")))
         if path == "/":
-            return _resp(start_response, 200, asset("dashboard.html"))
+            return static(start_response, environ, "dashboard.html", "text/html; charset=utf-8", "private, no-cache")
         if path == "/api/peta":
             return _json(start_response, 200, map_data())
         if path == "/masalah":
@@ -4153,9 +4452,177 @@ def app(environ, start_response):
                          {"Content-Disposition": f"attachment; filename=logrok-{path[1:-4]}.csv"})
         if path == "/api/computers":
             return _json(start_response, 200, [{k: v for k, v in c.items() if not k.startswith("_")} for c in overview()])
-    except Exception as ex:  # tampilkan error, jangan matikan server
-        return _resp(start_response, 500, f"Error: {e(ex)}")
+    except Exception:  # catat lengkap di konsol server, pengguna hanya melihat pesan umum (tanpa isi query atau path file)
+        ref = secrets.token_hex(3)
+        print(f"[{ref}] {method} {path}\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+        return _resp(start_response, 500, f"Terjadi kesalahan di server (kode {ref}). Kode ini tercatat di konsol server.")
     return _resp(start_response, 404, "Tidak ditemukan")
+
+
+# =============================================================== akun petugas dan log aktivitas
+POST_ACT = {"/perintah": "buat perintah", "/perintah/batal": "batalkan perintah", "/role": "ubah pengaturan PC", "/tindakan": "catat tindakan",
+            "/tiket": "ubah tiket", "/usb": "ubah flashdisk", "/komponen/ok": "tandai komponen", "/pengumuman": "kirim pengumuman",
+            "/pengaturan": "ubah identitas", "/pengaturan/fitur": "ubah fitur", "/pengaturan/jadwal": "ubah jadwal",
+            "/pengaturan/telegram": "ubah telegram", "/agent": "atur update agent", "/akun": "ganti password sendiri"}
+
+
+def clean_username(v):
+    v = (v or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9_-]{3,32}", v) or v == ADMIN_USER:
+        raise CommandError("Nama pengguna 3-32 huruf kecil, angka, - atau _, dan bukan \"admin\".")
+    return v
+
+
+def clean_pw(pw, pw2):
+    if len(pw or "") < PW_MIN:
+        raise CommandError(f"Password minimal {PW_MIN} karakter.")
+    if pw != pw2:
+        raise CommandError("Ulangi password tidak sama.")
+    return pw
+
+
+def save_user(f, now=None):
+    """Aksi formulir akun: tambah, ubah (nama, peran), sandi (reset), status (aktif/nonaktif)."""
+    now = now or now_utc()
+    act = f.get("aksi", "")
+    name = " ".join(f.get("nama", "").split())[:60]
+    role = f.get("peran", "petugas")
+    if role not in USER_ROLES:
+        raise CommandError("Peran tidak dikenal.")
+    with db() as c:
+        if act == "tambah":
+            un = clean_username(f.get("pengguna"))
+            if not name:
+                raise CommandError("Isi nama lengkap petugas.")
+            pw = clean_pw(f.get("sandi"), f.get("sandi2"))
+            if c.execute("SELECT 1 FROM users WHERE username=?", (un,)).fetchone():
+                raise CommandError(f"Nama pengguna {un} sudah dipakai.")
+            c.execute("INSERT INTO users(username, name, role, pw, active, created, updated) VALUES (?,?,?,?,1,?,?)",
+                      (un, name, role, hash_pw(pw), iso(now), iso(now)))
+            done, det, what = f"Akun {un} dibuat.", f"{un} ({name}, {USER_ROLES[role]})", "buat akun"
+        else:
+            un = (f.get("pengguna") or "").strip().lower()
+            u = c.execute("SELECT * FROM users WHERE username=?", (un,)).fetchone()
+            if not u:
+                raise CommandError("Akun tidak ditemukan.")
+            if act == "ubah":
+                if not name:
+                    raise CommandError("Nama tidak boleh kosong.")
+                c.execute("UPDATE users SET name=?, role=?, updated=? WHERE username=?", (name, role, iso(now), un))
+                done, det, what = f"Akun {un} diperbarui.", f"{un}: {name}, {USER_ROLES[role]}", "ubah akun"
+            elif act == "sandi":
+                c.execute("UPDATE users SET pw=?, updated=? WHERE username=?", (hash_pw(clean_pw(f.get("sandi"), f.get("sandi2"))), iso(now), un))
+                done, det, what = f"Password {un} diganti. Sesi lamanya otomatis keluar.", un, "reset password akun"
+            elif act == "status":
+                on = 0 if u["active"] else 1
+                if not on and (me() or {}).get("username") == un:
+                    raise CommandError("Tidak bisa menonaktifkan akun sendiri.")
+                c.execute("UPDATE users SET active=?, updated=? WHERE username=?", (on, iso(now), un))
+                done, det, what = f"Akun {un} {'diaktifkan' if on else 'dinonaktifkan'}.", un, "aktifkan akun" if on else "nonaktifkan akun"
+            else:
+                raise CommandError("Aksi tidak dikenal.")
+    log_user(what, det)
+    return done
+
+
+def change_own_pw(f):
+    u = me()
+    if not u or u["username"] == ADMIN_USER:
+        raise CommandError("Password admin diatur di config.env (LOGROK_ADMIN_PASS).")
+    if not check_pw(f.get("lama", ""), u["pw"]):
+        raise CommandError("Password lama salah.")
+    with db() as c:
+        c.execute("UPDATE users SET pw=?, updated=? WHERE username=?", (hash_pw(clean_pw(f.get("sandi"), f.get("sandi2"))), iso(now_utc()), u["username"]))
+    return "Password diganti. Silakan masuk lagi dengan password baru."
+
+
+def render_users(error="", saved="", who="", form=None):
+    form = form or {}
+    with db() as c:
+        users = c.execute("SELECT * FROM users ORDER BY active DESC, lower(name)").fetchall()
+        q = "SELECT * FROM user_log" + (" WHERE username=?" if who else "") + " ORDER BY id DESC LIMIT 300"
+        logs = c.execute(q, (who,) if who else ()).fetchall()
+
+    def ropt(cur):
+        return "".join(f'<option value="{k}"{" selected" if k == cur else ""}>{e(t)}</option>' for k, t in USER_ROLES.items())
+    add = f"""<form method="post" action="/pengguna" class="set">{form_key()}<input type="hidden" name="aksi" value="tambah">
+<label for="un">Nama pengguna</label><input id="un" name="pengguna" required maxlength="32" pattern="[a-z0-9_\\-]{{3,32}}" autocapitalize="none" spellcheck="false" autocomplete="off" value="{e(form.get('pengguna', ''))}" placeholder="mis. budi (huruf kecil, untuk login)">
+<label for="nm">Nama lengkap</label><input id="nm" name="nama" required maxlength="60" value="{e(form.get('nama', ''))}" placeholder="tercatat sebagai petugas">
+<label for="pr">Peran</label><select id="pr" name="peran">{ropt(form.get('peran', 'petugas'))}</select>
+<label for="s1">Password</label><input id="s1" name="sandi" type="password" required minlength="{PW_MIN}" autocomplete="new-password">
+<label for="s2">Ulangi</label><input id="s2" name="sandi2" type="password" required minlength="{PW_MIN}" autocomplete="new-password">
+<span></span><div><button class="go">Buat akun</button></div></form>"""
+    rows = ""
+    for u in users:
+        un = e(u["username"])
+        edit = (f'<form method="post" action="/pengguna" class="rf">{form_key()}<input type="hidden" name="aksi" value="ubah"><input type="hidden" name="pengguna" value="{un}">'
+                f'<input name="nama" value="{e(u["name"])}" maxlength="60" required aria-label="Nama {un}"><select name="peran" aria-label="Peran {un}">{ropt(u["role"])}</select><button>Simpan</button></form>')
+        pw = (f'<form method="post" action="/pengguna" class="rf">{form_key()}<input type="hidden" name="aksi" value="sandi"><input type="hidden" name="pengguna" value="{un}">'
+              f'<input name="sandi" type="password" minlength="{PW_MIN}" required placeholder="password baru" autocomplete="new-password" aria-label="Password baru {un}">'
+              f'<input name="sandi2" type="password" minlength="{PW_MIN}" required placeholder="ulangi" autocomplete="new-password" aria-label="Ulangi password {un}"><button>Ganti</button></form>')
+        st = (f'<form method="post" action="/pengguna">{form_key()}<input type="hidden" name="aksi" value="status"><input type="hidden" name="pengguna" value="{un}">'
+              f'<button class="{"red" if u["active"] else "grn"}">{"Nonaktifkan" if u["active"] else "Aktifkan"}</button></form>')
+        rows += (f'<tr><td><b>{un}</b><br>{tag("aktif", "ok") if u["active"] else tag("nonaktif", "s3")}</td><td>{edit}</td><td>{pw}</td><td>{st}</td>'
+                 f'<td><a href="/pengguna?u={quote(u["username"])}">Lihat log</a></td></tr>')
+    lrows = "".join(f'<tr><td>{fmt_local(r["ts"], "%d-%m-%Y %H:%M:%S")}</td><td>{e(r["username"])}</td><td>{e(r["act"])}</td>'
+                    f'<td class="wrap">{e(r["detail"])}</td><td>{e(r["ip"])}</td></tr>' for r in logs)
+    names = [("/pengguna", "Semua", not who)] + [(f"/pengguna?u={quote(x)}", x, x == who) for x in [ADMIN_USER] + [u["username"] for u in users]]
+    body = f"""{panel("Tambah akun petugas", note_box(error, saved) + add, "tiap petugas login dengan akunnya sendiri", pad=True)}
+<section class="panel list"><div class="in"><div class="bar"><h1>Akun petugas</h1><span class="sp muted">Admin bersama tetap bisa masuk dengan password dashboard (nama pengguna kosong atau admin).</span></div>
+{grid([(t, "") for t in ("Akun", "Nama dan peran", "Reset password", "Status", "")], rows, "Belum ada akun petugas.")}</div></section>
+<section class="panel list"><div class="in"><div class="bar"><h1>Log aktivitas</h1></div><div class="bar">{seg(names)}</div>
+{grid([(t, "") for t in ("Waktu", "Pengguna", "Aktivitas", "Rincian", "IP")], lrows, "Belum ada aktivitas.")}
+<div class="bar foot"><span>{len(logs)} aktivitas terbaru</span><span class="sp">Masuk, keluar, gagal masuk, dan setiap formulir yang disimpan tercatat di sini. Password tidak pernah dicatat.</span></div></div></section>"""
+    return page("Akun petugas", body, "/lainnya")
+
+
+def render_account(error="", saved=""):
+    u = me() or ADMIN
+    if u["username"] == ADMIN_USER:
+        inner = '<p class="why">Anda masuk sebagai admin bersama. Password admin diatur di config.env (LOGROK_ADMIN_PASS).</p>'
+    else:
+        inner = f"""<form method="post" action="/akun" class="set">{form_key()}
+<label for="l0">Password lama</label><input id="l0" name="lama" type="password" required autocomplete="current-password">
+<label for="l1">Password baru</label><input id="l1" name="sandi" type="password" required minlength="{PW_MIN}" autocomplete="new-password">
+<label for="l2">Ulangi</label><input id="l2" name="sandi2" type="password" required minlength="{PW_MIN}" autocomplete="new-password">
+<span></span><div><button class="go">Ganti password</button></div></form>"""
+    who = f'<p class="why">Masuk sebagai <b>{e(u["name"])}</b> ({e(u["username"])}, {e(USER_ROLES.get(u["role"], u["role"]))}).</p>'
+    return page("Akun saya", panel("Akun saya", note_box(error, saved) + who + inner, pad=True), "/lainnya")
+
+
+def _form(environ, length):
+    raw = environ["wsgi.input"].read(length) if length else b""
+    return {k: v[0] for k, v in parse_qs(raw.decode("utf-8"), keep_blank_values=True).items()}
+
+
+def users_page(start_response, environ, method, path, length, g):
+    """/akun: ganti password sendiri. /pengguna: kelola akun dan log aktivitas (khusus admin)."""
+    expired = "Formulir sudah kedaluwarsa. Kembali, muat ulang halaman, lalu coba lagi."
+    if path == "/akun":
+        if method == "POST":
+            f = _form(environ, length)
+            if not hmac.compare_digest(f.get("kunci", "").encode(), CSRF.encode()):
+                return _resp(start_response, 403, expired)
+            try:
+                change_own_pw(f)
+            except CommandError as ex:
+                return _resp(start_response, 400, render_account(str(ex)))
+            return _resp(start_response, 303, "", extra={"Location": "/login", "Set-Cookie": f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+        return _resp(start_response, 200, render_account())
+    if not ADMIN_PASS:
+        return _resp(start_response, 200, page("Akun petugas", panel("Akun petugas", '<p class="why">Akun petugas hanya berlaku bila password dashboard (LOGROK_ADMIN_PASS) sudah diisi di config.env.</p>', pad=True), "/lainnya"))
+    if not is_admin():
+        return _resp(start_response, 403, page("Akun petugas", panel("Akun petugas", '<p class="why">Halaman ini hanya untuk admin.</p>', pad=True), "/lainnya"))
+    if method == "POST":
+        f = _form(environ, length)
+        if not hmac.compare_digest(f.get("kunci", "").encode(), CSRF.encode()):
+            return _resp(start_response, 403, expired)
+        try:
+            done = save_user(f)
+        except CommandError as ex:
+            return _resp(start_response, 400, render_users(str(ex), form=f if f.get("aksi") == "tambah" else None))
+        return _resp(start_response, 200, render_users(saved=done))
+    return _resp(start_response, 200, render_users(who=g("u").lower()[:32]))
 
 
 def _back(start_response, url):

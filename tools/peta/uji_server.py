@@ -44,6 +44,15 @@ def app(env, sr):
         (TANGKAP / f"tangkap-{nama}.png").write_bytes(base64.b64decode(d.split(",")[1]))
         sr("200 OK", [("Content-Type", "text/plain")])
         return [b"ok"]
+    if env["PATH_INFO"] == "/" and "uji" in env.get("QUERY_STRING", ""):
+        # /?uji membuka isi skrip Dashboard ke window.__U, untuk diamati dari konsol
+        st = {}
+        env = {**env, "HTTP_ACCEPT_ENCODING": "", "HTTP_IF_NONE_MATCH": ""}   # isi asli, tanpa gzip dan tanpa 304
+        body = b"".join(L.app(env, lambda s, h, *a: st.update(s=s, h=h)))
+        i = body.rfind(b"\n}")
+        body = body[:i] + b"\nwindow.__U={pcs:()=>pcs,cam,tiles:()=>tiles,PETA,live,go,at2,goal,setB:v=>budget=v};" + body[i:]
+        sr(st["s"], [(k, v) for k, v in st["h"] if k.lower() not in ("content-length", "etag")] + [("Content-Length", str(len(body)))])
+        return [body]
     return L.app(env, sr)
 
 
