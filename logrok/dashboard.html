@@ -463,9 +463,12 @@ function man(p,z){
   if(ex>=3&&p.mode=='down')for(let n=0;n<(ex>3?3:2);n++){const f=still?.3+n*.2:(tm*.5+n/3+p.i*.21)%1,w=2+Math.floor(f*2);cx.fillStyle=`rgba(255,255,255,${(.9*(1-f)).toFixed(2)})`;cx.fillRect(Math.round(hx0-5+n*5+Math.sin(f*5+n)*1.5),Math.round(hy-f*11),w,w)}
 }
 let VG=null,PAP=null;
+/* gambar diperhalus dengan mutu 'low' (bilinear). Mutu 'medium' dan 'high' membuat browser menyiapkan versi kecil (mipmap) atau
+   penghalusan bikubik untuk tiap gambar tokoh, cahaya, dan api; dengan ratusan PC itu membebani kartu grafis sampai beberapa detik
+   per frame (diukur dengan 500 PC di GeForce GT 730). Dengan 'low' tetap mulus */
 function draw(){
   const z=cam.z*dpr,tx=Math.round(ox()*dpr-cam.x*z),ty=Math.round(oy()*dpr-cam.y*z);PS=clamp(1.35/cam.z,1,1.45);
-  cx.setTransform(1,0,0,1,0,0);cx.globalAlpha=1;cx.globalCompositeOperation='source-over';const soft=Math.abs(z-Math.round(z))>.01;cx.imageSmoothingEnabled=soft;cx.imageSmoothingQuality='high';
+  cx.setTransform(1,0,0,1,0,0);cx.globalAlpha=1;cx.globalCompositeOperation='source-over';const soft=Math.abs(z-Math.round(z))>.01;cx.imageSmoothingEnabled=soft;cx.imageSmoothingQuality='low';
   const x0=-tx/z-50,x1=x0+cv.width/z+100,y0=-ty/z-60,y1=y0+cv.height/z+130,vis=(x,y)=>x>x0&&x<x1&&y>y0&&y<y1;
   /* di luar peta: petak yang belum dibuka, gelap */
   const peta=A.peta(z);  cx.fillStyle='#12241f';cx.fillRect(0,0,cv.width,cv.height);for(let j=Math.max(-1,Math.floor((y0+60)/TH));j<=Math.min(tR,Math.floor((y1-70)/TH));j++)for(let i=Math.max(-1,Math.floor((x0+50)/TW));i<=Math.min(tC,Math.floor((x1-50)/TW));i++){const X=Math.round(tx+i*TW*z),Y=Math.round(ty+j*TH*z),w=Math.round(tx+(i+1)*TW*z)-X,h=Math.round(ty+(j+1)*TH*z)-Y;cx.drawImage(peta,X,Y,w,h);if(i<0||j<0||i>=tC||j>=tR){cx.fillStyle='rgba(12,20,30,.74)';cx.fillRect(X,Y,w,h)}}
@@ -485,7 +488,7 @@ function draw(){
   for(const t of V)PETA.atas(cx,t,tm,still,dekat,PS);
   if(dekat)for(const t of V){
     FIREP.forEach(([x,y])=>{for(let n=0;n<5;n++){const q=still?n/5:(tm*.45+n/5+x)%1;cx.fillStyle=`rgba(255,190,90,${(1-q).toFixed(2)})`;cx.fillRect(Math.round(t.x+x+Math.sin(q*6+n*2)*7),Math.round(t.y+y-18-q*34),1.5,1.5)}})}
-  if(PAP){cx.imageSmoothingEnabled=true;for(const t of V)cx.drawImage(PAP,t.x+PETA.PAPAN.x,t.y+PETA.PAPAN.y,PETA.PAPAN.w,PETA.PAPAN.h)}
+  if(PAP){cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';/* papan cuma satu per petak, tetap halus saat diperkecil */for(const t of V)cx.drawImage(PAP,t.x+PETA.PAPAN.x,t.y+PETA.PAPAN.y,PETA.PAPAN.w,PETA.PAPAN.h)}
   /* tepi layar sedikit lebih gelap, seperti bingkai film */
   cx.setTransform(1,0,0,1,0,0);if(!VG||VG.w!=cv.width||VG.h!=cv.height){const w=cv.width,h=cv.height,g=cx.createRadialGradient(w/2,h/2,Math.min(w,h)*.5,w/2,h/2,Math.hypot(w,h)*.56);g.addColorStop(0,'rgba(10,8,28,0)');g.addColorStop(1,'rgba(10,8,28,.42)');VG={w,h,g}}cx.fillStyle=VG.g;cx.fillRect(0,0,cv.width,cv.height);
   /* teks dan tanda di resolusi layar agar selalu tajam */
