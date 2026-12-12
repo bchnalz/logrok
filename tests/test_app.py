@@ -50,6 +50,13 @@ class T(unittest.TestCase):
             os.remove(L.DB_PATH)
         L.init_db()
 
+    def test_parse_dotted_time(self):
+        # agent 1.7 di Windows berpemisah jam titik mengirim 17.00.00, bukan 17:00:00
+        want = datetime(2026, 12, 11, 17, 0, tzinfo=timezone.utc)
+        self.assertEqual(L.parse("2026-12-11T17.00.00Z"), want)
+        self.assertEqual(L.parse("2026-12-11T17:00:00Z"), want)
+        self.assertEqual(L.parse("2026-12-11T17:00:00.1234567Z"), want.replace(microsecond=123456))
+
     def test_on_off_shutdown(self):
         boot = T0 - timedelta(minutes=2)
         rep(event="startup", boot=boot)

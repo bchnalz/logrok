@@ -25,7 +25,7 @@ param(
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
-$AgentVersion = '1.7'
+$AgentVersion = '1.8'
 $Dir = $PSScriptRoot
 if (-not $Dir) { $Dir = 'C:\ProgramData\LOG-ROK' }
 
@@ -59,7 +59,7 @@ function ConvertTo-Date($v) {
 function ConvertTo-IsoUtc($v) {
     $d = ConvertTo-Date $v
     if ($null -eq $d) { return $null }
-    return $d.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    return $d.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)   # tanpa ini ':' mengikuti pemisah jam Windows, bisa jadi titik
 }
 
 function Format-Mac([string]$m) {

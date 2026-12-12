@@ -123,7 +123,8 @@ function Register-LogrokTask([string]$name, [string]$mode, [string]$triggers, [i
     } finally { Remove-Item $file -Force -ErrorAction SilentlyContinue }
 }
 
-$start = (Get-Date).Date.ToString('yyyy-MM-ddTHH:mm:ss')
+# format 's' selalu memakai titik dua; 'HH:mm' mengikuti pemisah jam Windows (bisa titik) dan ditolak Penjadwal Tugas
+$start = (Get-Date).Date.ToString('s')
 $query = '<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name=''User32''] and (EventID=1074)]]</Select></Query></QueryList>'
 
 # a) saat PC menyala

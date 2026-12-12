@@ -83,7 +83,7 @@ try {
     $chk.FromXmlString($pub)
     if (-not $chk.VerifyData($bytes, $sig, $sha, $pad)) { Stop-Publish 'tanda tangan tidak cocok.' }
     if (-not (Test-Path $pubFile)) { Write-File $pubFile $pub }
-    Write-File $relFile ([ordered]@{ version = $version; published = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    Write-File $relFile ([ordered]@{ version = $version; published = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
         script = $b64; signature = [Convert]::ToBase64String($sig) } | ConvertTo-Json)
 
     # 4. Paket pemasangan manual untuk PC baru

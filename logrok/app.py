@@ -343,6 +343,7 @@ def parse(ts):
     try:
         ts = str(ts).strip().replace("Z", "+00:00")
         ts = re.sub(r"(\.\d{6})\d+", r"\1", ts)   # PowerShell kirim 7 digit pecahan detik
+        ts = re.sub(r"T(\d{2})\.(\d{2})\.(\d{2})", r"T\1:\2:\3", ts)   # agent 1.7 di Windows berpemisah jam titik
         dt = datetime.fromisoformat(ts)
     except ValueError:
         return None
