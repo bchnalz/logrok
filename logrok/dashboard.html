@@ -150,6 +150,7 @@ select{height:34px;border:0;background:var(--pan3);padding:0 8px;color:var(--ink
 @view-transition{navigation:auto}
 .bar{view-transition-name:kepala}
 .menu{position:relative;isolation:isolate}
+html.tamu .menu{display:none}html.tamu #out{margin-left:auto}
 .top,.stage,.bot{transition:filter .34s ease-out}
 .hal .top,.hal .stage,.hal .bot{filter:blur(9px) brightness(.42)}
 #hal{position:fixed;left:0;right:0;bottom:0;z-index:7;opacity:0;filter:blur(14px);transform:scale(.985);visibility:hidden;transition:opacity .2s,filter .3s cubic-bezier(.3,.9,.3,1),transform .3s cubic-bezier(.3,.9,.3,1),visibility 0s .3s}
@@ -534,12 +535,12 @@ let listH='',fail=false;const btnOf=m=>[...document.querySelectorAll('#list [dat
 function hud(){
   const on=pcs.filter(p=>upAt(p,0)!=null),lg=on.filter(isLong),m=lg.filter(p=>p.role=='biasa').length;
   tulis($('title'),!pcs.length?'Belum ada PC terdaftar':m?`${m} PC perlu dimatikan atau direstart`:'Tidak ada PC yang perlu dimatikan',true);$('empty').hidden=!!pcs.length;document.querySelector('.quest').hidden=!pcs.length;
-  tulis($('when'),fail?`<span class="err">Server tidak menjawab. Data terakhir ${stamp(0)}, mencoba lagi otomatis.</span>`:`${DN[at(0).getUTCDay()]}, ${stamp(0)}. PC biasa yang menyala ${LONG} jam atau lebih. <a href="/nyala?f=tindakan">Buka daftarnya</a>`);
+  tulis($('when'),fail?`<span class="err">Server tidak menjawab. Data terakhir ${stamp(0)}, mencoba lagi otomatis.</span>`:`${DN[at(0).getUTCDay()]}, ${stamp(0)}. PC biasa yang menyala ${LONG} jam atau lebih.${TAMU?'':' <a href="/nyala?f=tindakan">Buka daftarnya</a>'}`);
   tulis($('figs'),[['PC online',on.length,'a'],['PC offline',pcs.length-on.length,''],['cek jenisnya',lg.filter(p=>p.role=='belum').length,'m'],['bermasalah tinggi',pcs.filter(p=>p.bad).length,'m'],['listrik 7 hari',num(pcs.reduce((a,p)=>a+p.kwh,0))+' kWh','m']].map(a=>`<div class="${a[2]}"><dt>${a[0]}</dt><dd>${a[1]}</dd></div>`).join(''));
   const l=(q?pcs.filter(hit):lg).map(p=>[p,upAt(p,0)]).sort((a,b)=>(b[1]??-1)-(a[1]??-1));
   tulis($('qh'),(q?'Hasil cari':'Paling capek')+` <span>${l.length} PC</span>`);lipatkan(q);
   const h=l.slice(0,80).map(([p,u])=>`<button data-pc="${esc(p.mac)}" aria-pressed="${p==sel}"><img class="f" alt="" src="${faceUrl(look(p),tired(p,u),u==null)}"><span><b>${esc(p.name)}</b><span>${u!=null?dur(u):'offline'}<span class="st">${p.role=='pelayanan'&&u!=null?', pelayanan':u>=LONG?(p.role=='biasa'?', matikan':', cek jenisnya'):''}</span></span></span></button>`).join('')||`<p>${q?'Tidak ada PC yang cocok.':'Semua segar. Tidak ada PC yang menyala 24 jam lebih.'}</p>`;
-  const full=h+(l.length>80?`<p>dan ${l.length-80} PC lain. <a class="full" href="/nyala${q?'?q='+encodeURIComponent(q):'?f=tindakan'}">Buka tabel</a></p>`:'');
+  const full=h+(l.length>80?`<p>dan ${l.length-80} PC lain.${TAMU?'</p>':` <a class="full" href="/nyala${q?'?q='+encodeURIComponent(q):'?f=tindakan'}">Buka tabel</a></p>`}`:'');
   if(listH!=full){const a=document.activeElement?.closest?.('#list')?document.activeElement.dataset.pc:null;listH=full;$('list').innerHTML=full;if(a)btnOf(a)?.focus({preventScroll:true})}
 }
 /* kartu PC masuk dari kanan (sedikit memantul) dan mendorong Paling capek ke kiri; saat ditutup keluar ke kanan dan Paling capek kembali */
@@ -575,6 +576,7 @@ function netBadge(p){
   const g=p.gw?[p.gw[1],p.gw[2]]:null,n=p.net;
   return `<div class="medals">${medali(p.gw?.[0]?'Gateway '+gwPendek(p.gw[0]):'Gateway',g,5,20,p.gw?'':'belum ada data')}${INET?medali(INET,n,60,150):medali('Internet',null,0,0,'atur alamatnya di Pengaturan')}</div>`}
 function detail(p){
+  if(TAMU)return `<div class="who"><div class="p"><img class="f" alt="" src="${faceUrl(look(p),tired(p,p.up),p.up==null)}"></div><div><h2>${esc(p.name)}</h2><p>${p.up!=null?`Online <b class="${p.up>=LONG?'bad':''}">${dur(p.up)}</b>, sejak ${stamp(-p.up)}`:`Offline, terakhir terlihat ${seenAt(p)!=null?stamp(seenAt(p)):'-'}`}</p></div><button class="x" data-close>Tutup</button></div>`;
   const perDay=[...Array(7)].map((_,k)=>{const m=(k-6)*24-at(0).getUTCHours()-at(0).getUTCMinutes()/60;let h=0;for(const s of p.ss)h+=Math.max(0,Math.min(s[1]??0,m+24)-Math.max(s[0],m));return [DN[at(m+12).getUTCDay()],h]});
   const ls=p.ss.filter(s=>(s[1]??0)>-168).slice(-2).reverse(),seen=seenAt(p);
   return `<div class="who"><div class="p"><img class="f" alt="" src="${faceUrl(look(p),tired(p,p.up),p.up==null)}"></div><div><h2>${esc(p.name)}</h2><p>${ROLE[p.role]}</p><p>${p.up!=null?`Online <b class="${p.up>=LONG?'bad':''}">${dur(p.up)}</b>, sejak ${stamp(-p.up)}`:`Offline, terakhir terlihat ${seen!=null?stamp(seen):'-'}`}</p></div><button class="x" data-close>Tutup</button></div>
@@ -605,7 +607,7 @@ const SAPA={
 const lama=h=>{const m=Math.max(0,Math.floor(h*60)),d=Math.floor(m/1440),j=Math.floor(m%1440/60);return d?`${d} hari${j?' '+j+' jam':''}`:j?`${j} jam`:`${m%60||1} menit`};
 function sapaJenis(p){
   if(p.bye>0||p.cross)return p.to==2?'pulang':'masuk';
-  if(p.u==null)return 'tidur';if(p.cmd)return 'perintah';if(INET&&p.net&&p.net[1]>=100)return 'putus';if(p.bad&&p.prob.length)return 'sakit';
+  if(p.u==null)return 'tidur';if(p.cmd)return 'perintah';if(INET&&p.net&&p.net[1]>=100)return 'putus';if(p.bad&&p.prob[0]?.[1])return 'sakit';
   const e=ex4(p);if(e>=2&&p.role=='pelayanan')return 'jaga';if(e>=2&&p.role=='belum')return 'bingung';
   return ['segar','mulai','capek','ambruk','koma'][e]=='segar'&&p.u<1?'baru':['segar','mulai','capek','ambruk','koma'][e]}
 let SP={p:null,k:'',t:'',t0:0,n:-1},SPL={};
@@ -671,7 +673,9 @@ function apply(d){
     const l=fresh.length?fresh:moved,p=l[0];if(p)news(p,fresh.length?(l.length>1?`${l.length} PC baru terdaftar, termasuk ${p.name}`:`PC baru terdaftar: ${p.name}`):p.name+(p.up!=null?' menyala, berjalan ke Online World':' mati, berjalan ke Offline World')+(l.length>1?`, dan ${l.length-1} PC lain berpindah`:''))}
   hud();if(!sel||!$('sheet').contains(document.activeElement)||document.activeElement.tagName!='SELECT')card();
 }
-async function load(){if(loading)return;loading=true;try{await art();const r=await fetch('/api/peta',{cache:'no-store',signal:AbortSignal.timeout(20000)});if(r.status==401){location.replace('/login?next=%2F');return}if(!r.ok)throw Error(r.status);const d=await r.json();$('out').hidden=!d.login;fail=false;lastOk=Date.now();apply(d);begin()}catch(x){console.error(x);fail=true;if(started)hud();else{$('title').textContent='Data PC belum bisa dimuat';$('when').textContent='Mencoba lagi otomatis.'}}finally{loading=false}wake()}
+/* tamu: hanya peta, daftar Paling capek, dan uptime di kartu; menu dan tombol tindakan disembunyikan */
+let TAMU=false;
+async function load(){if(loading)return;loading=true;try{await art();const r=await fetch('/api/peta',{cache:'no-store',signal:AbortSignal.timeout(20000)});if(r.status==401){location.replace('/login?next=%2F');return}if(!r.ok)throw Error(r.status);const d=await r.json();$('out').hidden=!d.login;if(TAMU!=!!d.tamu){TAMU=!!d.tamu;document.documentElement.classList.toggle('tamu',TAMU);$('out').firstElementChild.textContent=TAMU?'Keluar (tamu)':'Keluar';$('q').placeholder=TAMU?'Cari nama PC':'Cari nama, IP, MAC, user';if(sel)card()}fail=false;lastOk=Date.now();apply(d);begin()}catch(x){console.error(x);fail=true;if(started)hud();else{$('title').textContent='Data PC belum bisa dimuat';$('when').textContent='Mencoba lagi otomatis.'}}finally{loading=false}wake()}
 
 /* ---------- umum ---------- */
 const LK={id:'L',sk:SK[0],hr:HR[1],st:5,hj:HJ[1],gl:false,top:'#3f7fc1',leg:'#24374f'},ic=(s,w,h)=>`<img class="f" alt="" src="${s.toDataURL()}" style="width:${w}px;height:${h}px">`;

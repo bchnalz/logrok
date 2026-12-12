@@ -2164,8 +2164,13 @@ def map_data():
             # ping ke gateway: [alamat gateway, ms, loss]; ms/loss None bila agent belum melaporkan
             "gw": [gip, _num(g.get("ms")), _num(g.get("loss")) or 0] if isinstance(g, dict) else ([gip, None, None] if gip else None),
         })
+    if is_guest():   # tamu hanya melihat peta, daftar, dan uptime: rincian PC tidak dikirim sama sekali
+        for p in pcs:
+            p.update(ip="", note="", user="", inv="", cari="", ingat="", cmd="", net=None, gw=None,
+                     prob=[[1, ""]] if any(x[0] == 1 for x in p["prob"]) else [])
+        inet = ""
     return {"now": int(now_utc().timestamp()), "tz": TZ.utcoffset(None).total_seconds() / 3600, "watt": WATT, "tarif": TARIF,
-            "long": LONG_HOURS, "pcs": pcs, "login": bool(ADMIN_PASS), "inet": inet}
+            "long": LONG_HOURS, "pcs": pcs, "login": bool(ADMIN_PASS), "tamu": is_guest(), "inet": inet}
 
 
 # Kolom tabel Nyala / Mati yang bisa diurutkan: kunci -> (fungsi urut, urutan pertama menurun?)
@@ -3976,7 +3981,9 @@ def make_session(remember, now=None, user=None):
     """Isi cookie sesi. Admin (password dashboard): exp.ingat.tanda. Akun petugas: exp.ingat.nama.versi.tanda;
     versi berasal dari hash password, jadi password diganti atau akun dinonaktifkan = sesinya ikut tidak berlaku."""
     body = f"{int((now or time.time()) + (SESSION_LONG if remember else SESSION_SHORT))}.{1 if remember else 0}"
-    if user and user.get("username") != ADMIN_USER:
+    if user and user.get("role") == GUEST_ROLE:
+        body += f".{GUEST_USER}.{GUEST_USER}"   # tamu tanpa akun: penanda tetap, bukan hash password
+    elif user and user.get("username") != ADMIN_USER:
         body += f".{user['username']}.{user_ver(user)}"
     return body + "." + hmac.new(_session_key(), body.encode(), "sha256").hexdigest()
 
@@ -3994,6 +4001,8 @@ def valid_session(value, now=None):
         return False
     if len(parts) == 3:
         return dict(ADMIN)
+    if parts[2] == GUEST_USER and parts[3] == GUEST_USER:
+        return dict(GUEST)
     u = get_user(parts[2])
     return u if u and u["active"] and hmac.compare_digest(user_ver(u).encode(), parts[3].encode()) else False
 
@@ -4002,6 +4011,15 @@ def valid_session(value, now=None):
 ADMIN_USER = "admin"
 ADMIN = {"username": ADMIN_USER, "name": "Admin", "role": "admin", "active": 1}
 USER_ROLES = {"petugas": "Petugas", "admin": "Admin (boleh mengatur akun)"}
+# tamu: masuk tanpa password lewat tombol di halaman login, hanya boleh melihat peta Dashboard dan kartu PC
+GUEST_USER = GUEST_ROLE = "tamu"
+GUEST = {"username": GUEST_USER, "name": "Tamu", "role": GUEST_ROLE, "active": 1}
+GUEST_PATHS = ("/", "/api/peta")
+
+
+def is_guest():
+    u = me()
+    return bool(u and u.get("role") == GUEST_ROLE)
 PW_MIN = 8
 
 
@@ -4143,6 +4161,8 @@ body.masuk{display:block;min-height:100dvh;background:linear-gradient(rgb(10 14 
 .kartu form{display:grid;gap:8px}.kartu label{color:var(--soft);font-size:14px}
 .pw{display:flex;gap:6px}.pw input{flex:1;height:40px;font-size:16px}.pw button{height:40px;flex:none;width:68px}
 .kartu .ck{margin:4px 0 8px;font-size:14px}.kartu button.go{height:42px;font-size:16px}
+.kartu form.tamu{margin-top:14px;padding-top:14px;border-top:2px dashed var(--edge);display:grid;gap:6px;text-align:center}
+.kartu form.tamu button{height:38px;font-size:15px}.kartu form.tamu span{color:var(--soft);font-size:13px}
 .kartu .warn{margin:0 0 14px}
 .kredit{margin:0;color:var(--soft);font-size:12.5px;line-height:1.45;text-align:center;opacity:.85}.kredit b{color:var(--ink);font-weight:600}
 .lg>.kanan{display:flex;flex-direction:column;justify-content:center;gap:14px;padding:32px clamp(20px,4vw,56px);background:rgb(8 11 19/.6);border-left:2px solid var(--edge)}
@@ -4201,7 +4221,8 @@ def render_login(error="", nxt="/", who=""):
 <label for="sandi">Password</label>
 <div class="pw"><input id="sandi" name="sandi" type="password" autocomplete="current-password" required><button type="button" class="lihat" aria-pressed="false" aria-controls="sandi">Lihat</button></div>
 <label class="ck"><input type="checkbox" name="ingat" value="1"><span>Tetap masuk di komputer ini (30 hari)</span></label>
-<button class="go">Masuk</button></form></div></div>
+<button class="go">Masuk</button></form>
+<form method="post" action="/login" class="tamu"><input type="hidden" name="tamu" value="1"><button>Masuk sebagai tamu</button><span>Hanya melihat peta dan kartu PC, tanpa password</span></form></div></div>
 <p class="kredit">Dikembangkan oleh <b>Bachrun Alich Qodrah</b><br>Divisi End User Support · 2026</p></section>
 <section class="kanan" aria-label="Sekilas tampilan {APP}" aria-roledescription="carousel"><h2>Sekilas {APP}</h2>
 <div class="layar"><div class="in"><div class="rel" aria-live="polite">{figs}</div></div></div><div class="titik">{dots}</div></section></main>
@@ -4214,6 +4235,9 @@ def post_login(start_response, environ, raw):
     if not _same_origin(environ):
         return _resp(start_response, 403, "Formulir tidak dikenal.")
     ip = environ.get("REMOTE_ADDR", "")
+    if f.get("tamu") == "1":   # tamu: tanpa password, sesi pendek, hanya peta
+        log_user("masuk", "tamu", username=GUEST_USER, ip=ip)
+        return _resp(start_response, 303, "", extra={"Location": "/", "Set-Cookie": f"{SESSION_COOKIE}={make_session(False, user=GUEST)}; Path=/; HttpOnly; SameSite=Lax"})
     who, user = (f.get("pengguna") or "").strip().lower()[:32], {}
     ok, wait = login_attempt(ip, f.get("sandi", ""), username=who, out=user)
     if not ok:
@@ -4354,6 +4378,9 @@ def app(environ, start_response):
             back = path + ("?" + environ["QUERY_STRING"] if environ.get("QUERY_STRING") else "")
             return _resp(start_response, 303, "", extra={"Location": "/login?next=" + quote(back, safe="")})
         return _resp(start_response, 401, "Perlu login")
+    if is_guest() and not (method == "GET" and path in GUEST_PATHS and (path != "/" or not (g("f") or g("q") or g("p")))):
+        return _resp(start_response, 403, page("Akses tamu", panel("Akses tamu", '<p class="why">Akun tamu hanya bisa melihat peta dan kartu PC. '
+                                                                 '<a href="/">Kembali ke peta</a>, atau keluar lalu masuk dengan akun petugas.</p>', pad=True), "/"))
     if method == "POST" and not _same_origin(environ):   # semua formulir dashboard harus datang dari halaman LOG-ROK sendiri
         return _resp(start_response, 403, "Formulir tidak dikenal.")
     if method == "POST" and ADMIN_PASS:   # catat siapa melakukan apa: setiap formulir yang berhasil masuk log aktivitas
@@ -4475,8 +4502,8 @@ POST_ACT = {"/perintah": "buat perintah", "/perintah/batal": "batalkan perintah"
 
 def clean_username(v):
     v = (v or "").strip().lower()
-    if not re.fullmatch(r"[a-z0-9_-]{3,32}", v) or v == ADMIN_USER:
-        raise CommandError("Nama pengguna 3-32 huruf kecil, angka, - atau _, dan bukan \"admin\".")
+    if not re.fullmatch(r"[a-z0-9_-]{3,32}", v) or v in (ADMIN_USER, GUEST_USER):
+        raise CommandError("Nama pengguna 3-32 huruf kecil, angka, - atau _, dan bukan \"admin\" atau \"tamu\".")
     return v
 
 

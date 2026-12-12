@@ -453,6 +453,35 @@ class Login(unittest.TestCase):
         self.assertEqual(self.get("/log", ck)[0], 303)
         self.assertEqual(self.get("/pengguna?u=budi", admin)[0], 200)
 
+    def test_guest_sees_only_map(self):
+        rep(t=L.now_utc(), ip="10.0.0.5")
+        self.assertIn('name="tamu"', self.get("/login")[2].decode())
+        st, h, _ = self.post({"tamu": "1"})
+        self.assertEqual((st, h["Location"]), (303, "/"))
+        self.assertNotIn("Max-Age", h["Set-Cookie"])   # sesi tamu tidak diingat
+        ck = h["Set-Cookie"].split(";")[0]
+        self.assertEqual(self.get("/", ck)[0], 200)
+        st, _, body = self.get("/api/peta", ck)
+        d = json.loads(body)
+        self.assertEqual(st, 200)
+        self.assertTrue(d["tamu"])
+        p = d["pcs"][0]
+        self.assertEqual((p["name"], p["ip"], p["user"], p["inv"], p["net"], p["gw"]), ("PC-01", "", "", "", None, None))
+        self.assertTrue(p["ss"])   # uptime tetap ada
+        for path in ("/nyala", "/?f=tindakan", "/masalah", "/inventaris", "/pc/AA-BB-CC-00-00-01", "/log", "/pengguna", "/pengaturan", "/agent"):
+            self.assertEqual(self.get(path, ck)[0], 403, path)
+        self.assertEqual(self.form("/role", {"mac": "AA-BB-CC-00-00-01", "role": "biasa"}, ck)[0], 403)
+        self.assertEqual(self.form("/perintah", {"mac": "AA-BB-CC-00-00-01", "k": "pesan"}, ck)[0], 403)
+        # petugas tetap melihat semuanya, dan nama "tamu" tidak bisa dipakai untuk akun
+        admin = self.post({"sandi": "rahasia-uji"})[1]["Set-Cookie"].split(";")[0]
+        d = json.loads(self.get("/api/peta", admin)[2])
+        self.assertFalse(d["tamu"])
+        self.assertEqual(d["pcs"][0]["ip"], "10.0.0.5")
+        with self.assertRaises(L.CommandError):
+            L.clean_username("tamu")
+        # cookie tamu yang diubah jadi akun lain ditolak
+        self.assertEqual(self.get("/api/peta", ck.replace(".tamu.tamu.", ".admin.tamu."))[0], 401)
+
     def test_post_from_other_site_rejected(self):
         admin = self.post({"sandi": "rahasia-uji"})[1]["Set-Cookie"].split(";")[0]
         body = b"mac=x&role=biasa"
