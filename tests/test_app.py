@@ -481,6 +481,14 @@ class Login(unittest.TestCase):
             L.clean_username("tamu")
         # cookie tamu yang diubah jadi akun lain ditolak
         self.assertEqual(self.get("/api/peta", ck.replace(".tamu.tamu.", ".admin.tamu."))[0], 401)
+        # akses tamu dimatikan di Pengaturan: tombol hilang, login tamu ditolak, sesi tamu yang ada ikut berakhir
+        self.assertIn("Akses tamu", self.get("/pengaturan", admin)[2].decode())
+        self.assertEqual(self.form("/pengaturan/tamu", {"kunci": L.CSRF}, admin)[0], 200)
+        self.assertNotIn('name="tamu"', self.get("/login")[2].decode())
+        self.assertEqual(self.post({"tamu": "1"})[0], 403)
+        self.assertEqual(self.get("/api/peta", ck)[0], 401)
+        self.form("/pengaturan/tamu", {"kunci": L.CSRF, "tamu": "1"}, admin)
+        self.assertEqual(self.post({"tamu": "1"})[0], 303)
 
     def test_post_from_other_site_rejected(self):
         admin = self.post({"sandi": "rahasia-uji"})[1]["Set-Cookie"].split(";")[0]

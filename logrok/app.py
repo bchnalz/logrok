@@ -673,6 +673,7 @@ SETTINGS = {
     "lapor": ("Ikon Lapor ke IT", "1"),
     "kms_resmi": ("Server KMS resmi", ""),
     "jadwal": ("Matikan otomatis", "0"),
+    "tamu": ("Akses tamu", "1"),
     "jadwal_jam": ("Jam matikan", "21:00"),
     "jadwal_kecuali": ("Kecuali ruangan", ""),
     "tg_token": ("Token bot Telegram", ""),
@@ -3898,8 +3899,13 @@ def settings_panels(error="", saved="", which=""):
 <li>Buat grup untuk tim IT, tambahkan bot itu ke grup, lalu kirim satu pesan apa saja di grup.</li>
 <li>Buka <span class="mono">https://api.telegram.org/bot&lt;token&gt;/getUpdates</span> di browser. Angka <b>chat id</b> grup diawali tanda minus.</li>
 <li>Isi token dan Chat ID di sini, lalu klik <b>Kirim pesan uji</b>.</li></ol>Server LOG-ROK perlu akses internet ke api.telegram.org.</details>"""
+    tamu = f"""{msg("tamu")}<form method="post" action="/pengaturan/tamu" class="set">{form_key()}
+<span></span>{ck("tamu", "Tampilkan tombol <b>Masuk sebagai tamu</b> di halaman login")}
+<span></span><div><button class="go">Simpan</button></div></form>
+<p class="why">Tamu masuk tanpa password dan hanya melihat peta, daftar Paling capek, dan uptime tiap PC. IP, user, masalah, dan inventaris tidak dikirim.
+Bila dimatikan, tamu yang sedang membuka peta ikut keluar.</p>"""
     return (panel("Pemantauan &amp; keamanan", pantau, "agent 1.5", pad=True).replace('<section class="panel', '<section id="pantau" class="panel', 1) +
-            panel("Matikan otomatis", jadwal, "hemat listrik", pad=True) + (panel("Pemberitahuan Telegram", tg, pad=True) if TELEGRAM else ""))
+            panel("Matikan otomatis", jadwal, "hemat listrik", pad=True) + (panel("Akses tamu", tamu, pad=True) if ADMIN_PASS else "") + (panel("Pemberitahuan Telegram", tg, pad=True) if TELEGRAM else ""))
 
 
 def save_feature_settings(which, f):
@@ -3921,6 +3927,8 @@ def save_feature_settings(which, f):
             bad.append(new["inet"])
         if bad:
             raise CommandError(f"Alamat tidak valid: {', '.join(bad)}")
+    elif which == "tamu":
+        new = {"tamu": "1" if one("tamu") else "0"}
     elif which == "jadwal":
         if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", one("jadwal_jam")):
             raise CommandError("Isi jam dengan format JJ:MM.")
@@ -4002,7 +4010,7 @@ def valid_session(value, now=None):
     if len(parts) == 3:
         return dict(ADMIN)
     if parts[2] == GUEST_USER and parts[3] == GUEST_USER:
-        return dict(GUEST)
+        return dict(GUEST) if guest_allowed() else False   # akses tamu dimatikan: sesi tamu yang ada ikut berakhir
     u = get_user(parts[2])
     return u if u and u["active"] and hmac.compare_digest(user_ver(u).encode(), parts[3].encode()) else False
 
@@ -4015,6 +4023,11 @@ USER_ROLES = {"petugas": "Petugas", "admin": "Admin (boleh mengatur akun)"}
 GUEST_USER = GUEST_ROLE = "tamu"
 GUEST = {"username": GUEST_USER, "name": "Tamu", "role": GUEST_ROLE, "active": 1}
 GUEST_PATHS = ("/", "/api/peta")
+
+
+def guest_allowed():
+    with db() as c:
+        return settings(c)["tamu"] == "1"
 
 
 def is_guest():
@@ -4205,6 +4218,8 @@ def render_login(error="", nxt="/", who=""):
     org = (f'<div class="org">{f"""<img alt="" src="data:image/png;base64,{e(idn["logo"])}">""" if idn["logo"] else ""}'
            f'<div><b>{e(idn["org"])}</b><br><span>{e(idn["unit"])}</span></div></div>') if idn["org"] != "RSUD" or idn["logo"] else ""
     err = f'<div class="warn red" role="alert">{e(error)}</div>' if error else ""
+    tamu = ('<form method="post" action="/login" class="tamu"><input type="hidden" name="tamu" value="1"><button>Masuk sebagai tamu</button>'
+            '<span>Hanya melihat peta dan kartu PC, tanpa password</span></form>') if guest_allowed() else ""
     figs = "".join(f'<figure><img src="/sorot/{n}.jpg" alt="Contoh tampilan {e(t)}" width="1440" height="810"{" loading=lazy" if n > 1 else ""}>'
                    f'<figcaption><b>{e(t)}</b><span>{e(d)}</span></figcaption></figure>' for n, (t, d) in enumerate(SLIDES, 1))
     dots = "".join(f'<button type="button" aria-label="Tampilan {n}: {e(t)}"></button>' for n, (t, _) in enumerate(SLIDES, 1))
@@ -4221,8 +4236,7 @@ def render_login(error="", nxt="/", who=""):
 <label for="sandi">Password</label>
 <div class="pw"><input id="sandi" name="sandi" type="password" autocomplete="current-password" required><button type="button" class="lihat" aria-pressed="false" aria-controls="sandi">Lihat</button></div>
 <label class="ck"><input type="checkbox" name="ingat" value="1"><span>Tetap masuk di komputer ini (30 hari)</span></label>
-<button class="go">Masuk</button></form>
-<form method="post" action="/login" class="tamu"><input type="hidden" name="tamu" value="1"><button>Masuk sebagai tamu</button><span>Hanya melihat peta dan kartu PC, tanpa password</span></form></div></div>
+<button class="go">Masuk</button></form>{tamu}</div></div>
 <p class="kredit">Dikembangkan oleh <b>Bachrun Alich Qodrah</b><br>Divisi End User Support · 2026</p></section>
 <section class="kanan" aria-label="Sekilas tampilan {APP}" aria-roledescription="carousel"><h2>Sekilas {APP}</h2>
 <div class="layar"><div class="in"><div class="rel" aria-live="polite">{figs}</div></div></div><div class="titik">{dots}</div></section></main>
@@ -4235,6 +4249,8 @@ def post_login(start_response, environ, raw):
     if not _same_origin(environ):
         return _resp(start_response, 403, "Formulir tidak dikenal.")
     ip = environ.get("REMOTE_ADDR", "")
+    if f.get("tamu") == "1" and not guest_allowed():
+        return _resp(start_response, 403, render_login("Akses tamu sedang dimatikan.", nxt))
     if f.get("tamu") == "1":   # tamu: tanpa password, sesi pendek, hanya peta
         log_user("masuk", "tamu", username=GUEST_USER, ip=ip)
         return _resp(start_response, 303, "", extra={"Location": "/", "Set-Cookie": f"{SESSION_COOKIE}={make_session(False, user=GUEST)}; Path=/; HttpOnly; SameSite=Lax"})
@@ -4496,7 +4512,7 @@ def app(environ, start_response):
 # =============================================================== akun petugas dan log aktivitas
 POST_ACT = {"/perintah": "buat perintah", "/perintah/batal": "batalkan perintah", "/role": "ubah pengaturan PC", "/tindakan": "catat tindakan",
             "/tiket": "ubah tiket", "/usb": "ubah flashdisk", "/komponen/ok": "tandai komponen", "/pengumuman": "kirim pengumuman",
-            "/pengaturan": "ubah identitas", "/pengaturan/fitur": "ubah fitur", "/pengaturan/jadwal": "ubah jadwal",
+            "/pengaturan": "ubah identitas", "/pengaturan/fitur": "ubah fitur", "/pengaturan/jadwal": "ubah jadwal", "/pengaturan/tamu": "ubah akses tamu",
             "/pengaturan/telegram": "ubah telegram", "/agent": "atur update agent", "/akun": "ganti password sendiri"}
 
 
@@ -4721,7 +4737,7 @@ def post_feature(which):
 
 POST_PAGES = {"/tindakan": post_action, "/tiket": post_ticket, "/usb": post_usb, "/komponen/ok": post_parts_ok,
               "/pengumuman": post_announce, "/pengaturan/fitur": post_feature("fitur"), "/pengaturan/jadwal": post_feature("jadwal"),
-              **({"/pengaturan/telegram": post_feature("telegram")} if TELEGRAM else {})}
+              "/pengaturan/tamu": post_feature("tamu"), **({"/pengaturan/telegram": post_feature("telegram")} if TELEGRAM else {})}
 
 
 def post_command(start_response, path, f):
